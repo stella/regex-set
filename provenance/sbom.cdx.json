@@ -1114,7 +1114,7 @@
       "version": "0.3.14"
     },
     {
-      "bom-ref": "pkg:cargo/fancy-regex@0.20.0",
+      "bom-ref": "pkg:cargo/fancy-regex@0.20.2",
       "evidence": {
         "identity": [
           {
@@ -1135,7 +1135,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "20ed7f62ce0ae0da1a8b93c3c7104ab7e0760a74491e097c701fff966e945390"
+          "content": "0a2e16b9a584b602f1e0e5e22c30ca0906786088c27500653e432d086def8b53"
         }
       ],
       "licenses": [
@@ -1152,9 +1152,9 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/fancy-regex@0.20.0",
+      "purl": "pkg:cargo/fancy-regex@0.20.2",
       "type": "library",
-      "version": "0.20.0"
+      "version": "0.20.2"
     },
     {
       "bom-ref": "pkg:cargo/fastrand@2.5.0",
@@ -2138,7 +2138,7 @@
       "version": "2.6.0"
     },
     {
-      "bom-ref": "pkg:cargo/napi-derive-backend@7.0.0",
+      "bom-ref": "pkg:cargo/napi-derive-backend@7.0.1",
       "evidence": {
         "identity": [
           {
@@ -2159,7 +2159,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "d1fe28c64d8fc12e69f9b817d0febdbe7914555760f1e353106281b8ff99cc90"
+          "content": "314cd6ca42bd978fd8bae84b4137e1322bbf3e83552fca8dbd7d18034188ff3a"
         }
       ],
       "licenses": [
@@ -2176,12 +2176,12 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/napi-derive-backend@7.0.0",
+      "purl": "pkg:cargo/napi-derive-backend@7.0.1",
       "type": "library",
-      "version": "7.0.0"
+      "version": "7.0.1"
     },
     {
-      "bom-ref": "pkg:cargo/napi-derive@3.7.0",
+      "bom-ref": "pkg:cargo/napi-derive@3.7.1",
       "evidence": {
         "identity": [
           {
@@ -2202,7 +2202,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "d32eb00f92f84cf462fc328f49082b29c2a7d2eebeb1d447d19c1f9fdd9f89ee"
+          "content": "94c8098ed9d61a1bbd019519c637817531b0e24023ef4b5678f2f0cbe24bed9c"
         }
       ],
       "licenses": [
@@ -2219,9 +2219,9 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/napi-derive@3.7.0",
+      "purl": "pkg:cargo/napi-derive@3.7.1",
       "type": "library",
-      "version": "3.7.0"
+      "version": "3.7.1"
     },
     {
       "bom-ref": "pkg:cargo/napi-sys@3.4.1",
@@ -2267,7 +2267,7 @@
       "version": "3.4.1"
     },
     {
-      "bom-ref": "pkg:cargo/napi@3.16.1",
+      "bom-ref": "pkg:cargo/napi@3.16.2",
       "evidence": {
         "identity": [
           {
@@ -2288,7 +2288,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "907ff7366fb7182e28edd0f08ef8ac5d6b13b8d65a3c0b3a10bf3ac092437d6b"
+          "content": "567c62b9c2d0fae123713f766686ad66a2c75b45ba3ee01ed8b06a7e99bc435b"
         }
       ],
       "licenses": [
@@ -2305,9 +2305,9 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/napi@3.16.1",
+      "purl": "pkg:cargo/napi@3.16.2",
       "type": "library",
-      "version": "3.16.1"
+      "version": "3.16.2"
     },
     {
       "bom-ref": "pkg:cargo/nohash-hasher@0.2.0",
@@ -2982,7 +2982,7 @@
       "version": "0.5.0"
     },
     {
-      "bom-ref": "pkg:cargo/regex-automata@0.4.18",
+      "bom-ref": "pkg:cargo/regex-automata@0.4.19",
       "evidence": {
         "identity": [
           {
@@ -3003,7 +3003,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "ad8553b9b26413251cbf30e620595c7a41b3887f03da04579c0e6b0d6a06b4b2"
+          "content": "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
         }
       ],
       "licenses": [
@@ -3025,12 +3025,12 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/regex-automata@0.4.18",
+      "purl": "pkg:cargo/regex-automata@0.4.19",
       "type": "library",
-      "version": "0.4.18"
+      "version": "0.4.19"
     },
     {
-      "bom-ref": "pkg:cargo/regex-syntax@0.8.11",
+      "bom-ref": "pkg:cargo/regex-syntax@0.8.12",
       "evidence": {
         "identity": [
           {
@@ -3051,7 +3051,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+          "content": "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
         }
       ],
       "licenses": [
@@ -3073,12 +3073,12 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/regex-syntax@0.8.11",
+      "purl": "pkg:cargo/regex-syntax@0.8.12",
       "type": "library",
-      "version": "0.8.11"
+      "version": "0.8.12"
     },
     {
-      "bom-ref": "pkg:cargo/regex@1.13.1",
+      "bom-ref": "pkg:cargo/regex@1.13.2",
       "evidence": {
         "identity": [
           {
@@ -3099,7 +3099,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "f020237b6c8eed93db2e2cb53c00c60a8e1bc73da7d073199a1180401450218d"
+          "content": "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
         }
       ],
       "licenses": [
@@ -3121,9 +3121,9 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/regex@1.13.1",
+      "purl": "pkg:cargo/regex@1.13.2",
       "type": "library",
-      "version": "1.13.1"
+      "version": "1.13.2"
     },
     {
       "bom-ref": "pkg:cargo/rustc-hash@2.1.3",
@@ -4687,10 +4687,10 @@
     {
       "dependsOn": [
         "pkg:cargo/bit-set@0.8.0",
-        "pkg:cargo/regex-automata@0.4.18",
-        "pkg:cargo/regex-syntax@0.8.11"
+        "pkg:cargo/regex-automata@0.4.19",
+        "pkg:cargo/regex-syntax@0.8.12"
       ],
-      "ref": "pkg:cargo/fancy-regex@0.20.0"
+      "ref": "pkg:cargo/fancy-regex@0.20.2"
     },
     {
       "dependsOn": [],
@@ -4825,7 +4825,7 @@
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.154"
       ],
-      "ref": "pkg:cargo/napi@3.16.1"
+      "ref": "pkg:cargo/napi@3.16.2"
     },
     {
       "dependsOn": [],
@@ -4835,12 +4835,12 @@
       "dependsOn": [
         "pkg:cargo/convert_case@0.12.0",
         "pkg:cargo/ctor@1.0.13",
-        "pkg:cargo/napi-derive-backend@7.0.0",
+        "pkg:cargo/napi-derive-backend@7.0.1",
         "pkg:cargo/proc-macro2@1.0.107",
         "pkg:cargo/quote@1.0.47",
         "pkg:cargo/syn@3.0.10"
       ],
-      "ref": "pkg:cargo/napi-derive@3.7.0"
+      "ref": "pkg:cargo/napi-derive@3.7.1"
     },
     {
       "dependsOn": [
@@ -4850,7 +4850,7 @@
         "pkg:cargo/semver@1.0.28",
         "pkg:cargo/syn@3.0.10"
       ],
-      "ref": "pkg:cargo/napi-derive-backend@7.0.0"
+      "ref": "pkg:cargo/napi-derive-backend@7.0.1"
     },
     {
       "dependsOn": [
@@ -4905,7 +4905,7 @@
         "pkg:cargo/num-traits@0.2.19",
         "pkg:cargo/rand@0.10.3",
         "pkg:cargo/rand_xorshift@0.5.0",
-        "pkg:cargo/regex-syntax@0.8.11",
+        "pkg:cargo/regex-syntax@0.8.12",
         "pkg:cargo/rusty-fork@0.3.1",
         "pkg:cargo/tempfile@3.27.0",
         "pkg:cargo/unarray@0.1.4"
@@ -4947,22 +4947,22 @@
       "dependsOn": [
         "pkg:cargo/aho-corasick@1.1.5",
         "pkg:cargo/memchr@2.8.3",
-        "pkg:cargo/regex-automata@0.4.18",
-        "pkg:cargo/regex-syntax@0.8.11"
+        "pkg:cargo/regex-automata@0.4.19",
+        "pkg:cargo/regex-syntax@0.8.12"
       ],
-      "ref": "pkg:cargo/regex@1.13.1"
+      "ref": "pkg:cargo/regex@1.13.2"
     },
     {
       "dependsOn": [
         "pkg:cargo/aho-corasick@1.1.5",
         "pkg:cargo/memchr@2.8.3",
-        "pkg:cargo/regex-syntax@0.8.11"
+        "pkg:cargo/regex-syntax@0.8.12"
       ],
-      "ref": "pkg:cargo/regex-automata@0.4.18"
+      "ref": "pkg:cargo/regex-automata@0.4.19"
     },
     {
       "dependsOn": [],
-      "ref": "pkg:cargo/regex-syntax@0.8.11"
+      "ref": "pkg:cargo/regex-syntax@0.8.12"
     },
     {
       "dependsOn": [],
@@ -5029,8 +5029,8 @@
     {
       "dependsOn": [
         "pkg:cargo/napi-build@2.6.0",
-        "pkg:cargo/napi-derive@3.7.0",
-        "pkg:cargo/napi@3.16.1",
+        "pkg:cargo/napi-derive@3.7.1",
+        "pkg:cargo/napi@3.16.2",
         "pkg:cargo/stella-regex-set-core@1.1.0"
       ],
       "ref": "pkg:cargo/stella-regex-set@1.1.0"
@@ -5038,11 +5038,11 @@
     {
       "dependsOn": [
         "pkg:cargo/bon@3.10.3",
-        "pkg:cargo/fancy-regex@0.20.0",
+        "pkg:cargo/fancy-regex@0.20.2",
         "pkg:cargo/proptest@1.12.0",
-        "pkg:cargo/regex-automata@0.4.18",
-        "pkg:cargo/regex-syntax@0.8.11",
-        "pkg:cargo/regex@1.13.1",
+        "pkg:cargo/regex-automata@0.4.19",
+        "pkg:cargo/regex-syntax@0.8.12",
+        "pkg:cargo/regex@1.13.2",
         "pkg:cargo/unicode-segmentation@1.13.3"
       ],
       "ref": "pkg:cargo/stella-regex-set-core@1.1.0"
