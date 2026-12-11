@@ -64,7 +64,7 @@ Project: root
 - nohash-hasher 0.2.0 — Apache-2.0 OR MIT
 - num-traits 0.2.19 — Apache-2.0 OR MIT
 - once_cell 1.21.4 — Apache-2.0 OR MIT
-- pin-project-lite 0.2.17 — Apache-2.0 OR MIT
+- pin-project-lite 0.2.19 — Apache-2.0 OR MIT
 - prettyplease 0.3.0 — Apache-2.0 OR MIT
 - proc-macro-crate 3.5.0 — Apache-2.0 OR MIT
 - proc-macro2 1.0.107 — Apache-2.0 OR MIT
@@ -82,12 +82,13 @@ Project: root
 - rustix 1.1.6 — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 - rusty-fork 0.3.1 — MIT/Apache-2.0
 - semver 1.0.28 — Apache-2.0 OR MIT
-- serde 1.0.229 — Apache-2.0 OR MIT
-- serde_core 1.0.229 — Apache-2.0 OR MIT
-- serde_derive 1.0.229 — Apache-2.0 OR MIT
-- serde_json 1.0.154 — Apache-2.0 OR MIT
+- serde 1.0.228 — Apache-2.0 OR MIT
+- serde_core 1.0.228 — Apache-2.0 OR MIT
+- serde_derive 1.0.228 — Apache-2.0 OR MIT
+- serde_json 1.0.157 — Apache-2.0 OR MIT
 - slab 0.4.12 — MIT
 - strsim 0.11.1 — MIT
+- syn 2.0.119 — Apache-2.0 OR MIT
 - syn 3.0.10 — Apache-2.0 OR MIT
 - tempfile 3.27.0 — Apache-2.0 OR MIT
 - toml_datetime 1.1.3+spec-1.1.0 — Apache-2.0 OR MIT
