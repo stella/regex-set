@@ -85,7 +85,7 @@
     "@changesets/cli": "^3.0.3",
     "@emnapi/core": "2.0.0-beta.3",
     "@emnapi/runtime": "2.0.0-beta.3",
-    "@napi-rs/cli": "3.10.12",
+    "@napi-rs/cli": "3.11.1",
     "@napi-rs/wasm-runtime": "1.2.7",
     "@stll/oxlint-config": "5.0.0",
     "@stll/oxlint-plugin": "0.8.0",
@@ -98,8 +98,8 @@
     "fast-check": "^4.10.2",
     "oxlint": "1.93.0",
     "oxlint-tsgolint": "7.0.2006",
-    "tsdown": "0.23.7",
-    "vite": "8.3.7"
+    "tsdown": "0.23.8",
+    "vite": "8.4.1"
   },
   "napi": {
     "binaryName": "regex-set",
