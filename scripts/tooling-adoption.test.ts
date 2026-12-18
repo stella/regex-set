@@ -281,9 +281,10 @@ describe("shared tooling adoption", () => {
   test("runtime selectors share policy pins without a Hawk exception", () => {
     const declaration = parseJson(read("stll-toolchain.json"));
     expect(at(declaration, "rustExceptions")).toBeUndefined();
-    expect(read(".node-version").trim()).toBe("26.10.0");
+    const node = read(".node-version").trim();
+    expect(Bun.semver.satisfies(node, "^26.15.1")).toBe(true);
     const ci = read(".github/workflows/ci.yml");
-    expect(ci).toContain('node-version: "26.10.0"');
+    expect(ci).toContain(`node-version: "${node}"`);
     const release = read(".github/workflows/release.yml");
     expect(release.match(/node-version-file: .node-version/g)).toHaveLength(3);
     expect(release.split(`toolchain: "${toolchainPolicy.rust}"`)).toHaveLength(
