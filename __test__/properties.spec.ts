@@ -16,7 +16,7 @@ import { RegexSet } from "../src/index";
 
 const PARAMS = { numRuns: 200 };
 const perfPropertyTest =
-  process.env.RUN_PERF_PROPERTIES === "1" ? test : test.skip;
+  process.env["RUN_PERF_PROPERTIES"] === "1" ? test : test.skip;
 
 // Generate valid regex-safe literal patterns
 // (no metacharacters that could create invalid regex)

@@ -27,7 +27,10 @@ test("single-thread entry imports without initialization side effects", async ()
   Object.defineProperty(WebAssembly, "Module", {
     configurable: true,
     value: new Proxy(OriginalModule, {
-      construct(target, argumentsList: [BufferSource]) {
+      construct(
+        target,
+        argumentsList: ConstructorParameters<typeof OriginalModule>,
+      ) {
         moduleCalls++;
         return new target(...argumentsList);
       },
@@ -38,7 +41,7 @@ test("single-thread entry imports without initialization side effects", async ()
     value: new Proxy(OriginalInstance, {
       construct(
         target,
-        argumentsList: [WebAssembly.Module, WebAssembly.Imports?],
+        argumentsList: ConstructorParameters<typeof OriginalInstance>,
       ) {
         instanceCalls++;
         return new target(...argumentsList);
