@@ -549,7 +549,6 @@ const runtimePollFixture = (pace) => {
     fixture.failWorkerStartup(new Error("worker failed to load"));
     fixture.runPollTimer();
 
-    // oxlint-disable-next-line typescript/await-thenable, typescript/no-confusing-void-expression -- The generated fixture's dynamically constructed disposal value is intentionally untyped.
     await expect(disposal).rejects.toThrow("worker thread crashed");
     expect(fixture.getTerminated()).toBe(1);
     expect(fixture.timerCount()).toBe(0);
@@ -597,7 +596,6 @@ function __drainWasmEnvForWasiDisposal() {
     fixture.crash();
     fixture.release();
 
-    // oxlint-disable-next-line typescript/await-thenable, typescript/no-confusing-void-expression -- The generated fixture's dynamically constructed disposal value is intentionally untyped.
     await expect(disposal).rejects.toThrow("worker thread crashed");
     expect(fixture.destroyed()).toBe(0);
   });
@@ -663,7 +661,6 @@ function __rollbackWasiInitialization() {
     fixture.failWorkerStartup(new Error("static import failed"));
     fixture.runPollTimer();
 
-    // oxlint-disable-next-line typescript/await-thenable, typescript/no-confusing-void-expression -- The generated fixture's dynamically constructed initialization value is intentionally untyped.
     await expect(initialization).rejects.toThrow("initialization failed");
     expect(fixture.terminated()).toBe(1);
     expect(fixture.timerCount()).toBe(0);
@@ -730,9 +727,7 @@ function __rollbackWasiInitialization() {
     fixture.crash();
     fixture.runPollTimer();
 
-    // oxlint-disable-next-line typescript/await-thenable, typescript/no-confusing-void-expression -- The generated fixture's dynamically constructed initialization value is intentionally untyped.
     await expect(initialization).rejects.toThrow("initialization failed");
-    // oxlint-disable-next-line typescript/await-thenable, typescript/no-confusing-void-expression -- The generated fixture's dynamically constructed initialization value is intentionally untyped.
     await expect(initialization).rejects.toHaveProperty(
       "cause.message",
       "napi-rs: WASI binding cannot be disposed after a worker thread crashed",
