@@ -1,4 +1,4 @@
-import { library } from "@stll/oxlint-config";
+import { bunRules, bunTestRules, library } from "@stll/oxlint-config";
 import {
   portableSafetyPluginSpecifiers,
   portableSafetyRules,
@@ -20,5 +20,11 @@ export default library({
     "wasi-worker.mjs",
   ],
   jsPlugins: [...portableSafetyPluginSpecifiers],
-  rules: { ...portableSafetyRules },
+  rules: { ...bunRules, ...portableSafetyRules },
+  overrides: [
+    {
+      files: ["**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
+      rules: bunTestRules,
+    },
+  ],
 });

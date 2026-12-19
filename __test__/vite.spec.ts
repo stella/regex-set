@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
+import { resolveConfig } from "vite";
 
 import stllRegexSetWasmVite, {
   buildRegexSetWasmViteConfig,
@@ -31,22 +32,23 @@ describe("stllRegexSetWasmVite", () => {
     expect(config.ssr?.external).toBe(true);
   });
 
-  test("plugin returns merged vite config", () => {
+  test("Vite merges the plugin configuration", async () => {
     const plugin = stllRegexSetWasmVite();
 
     expect(plugin.name).toBe("stll-regex-set-wasm");
-    expect(
-      plugin.config?.({
+    const resolved = await resolveConfig(
+      {
+        configFile: false,
+        envDir: false,
+        plugins: [plugin],
         optimizeDeps: { exclude: ["existing-package"] },
-      }),
-    ).toEqual({
-      optimizeDeps: {
-        exclude: ["existing-package", ...WASM_VITE_PACKAGES],
       },
-      ssr: {
-        external: [...WASM_VITE_PACKAGES],
-      },
-    });
+      "build",
+    );
+    expect(resolved.optimizeDeps.exclude).toEqual(
+      expect.arrayContaining(["existing-package", ...WASM_VITE_PACKAGES]),
+    );
+    expect(resolved.ssr.external).toEqual([...WASM_VITE_PACKAGES]);
   });
 });
 

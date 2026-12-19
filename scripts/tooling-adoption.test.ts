@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { library } from "@stll/oxlint-config";
+import { bunRules, bunTestRules, library } from "@stll/oxlint-config";
 import toolchainPolicy from "@stll/oxlint-config/toolchain.json" with { type: "json" };
 import {
   portableSafetyPluginSpecifiers,
@@ -51,14 +51,14 @@ const singleThreadArtifactOrderingViolations = (
 ) => {
   const violations: string[] = [];
   for (const [path, source] of Object.entries(workflows)) {
-    const jobs = Bun.YAML.parse(source).jobs ?? {};
-    for (const [jobName, job] of Object.entries<{
-      steps?: { run?: unknown }[];
-    }>(jobs)) {
+    const jobs = mapping(at(Bun.YAML.parse(source), "jobs"), path);
+    for (const [jobName, job] of Object.entries(jobs)) {
       let artifactBuilt = false;
-      for (const [index, step] of (job.steps ?? []).entries()) {
-        if (typeof step.run !== "string") continue;
-        const command = expandPackageScripts(step.run, scripts);
+      const steps = list(at(job, "steps") ?? [], jobName);
+      for (const [index, step] of steps.entries()) {
+        const run = at(step, "run");
+        if (typeof run !== "string") continue;
+        const command = expandPackageScripts(run, scripts);
         const consumesArtifact =
           command.includes("test:single-thread") ||
           /\b(?:bun|npm|pnpm|yarn)\s+(?:pack|publish)\b/u.test(command);
@@ -78,11 +78,17 @@ describe("shared tooling adoption", () => {
   test("uses central lint defaults and every portable safety rule", () => {
     expect(config).toEqual(
       library({
-        ignorePatterns: config.ignorePatterns?.filter(
-          (pattern) => !library().ignorePatterns?.includes(pattern),
+        ignorePatterns: config.ignorePatterns.filter(
+          (pattern) => !library().ignorePatterns.includes(pattern),
         ),
         jsPlugins: [...portableSafetyPluginSpecifiers],
-        rules: { ...portableSafetyRules },
+        rules: { ...bunRules, ...portableSafetyRules },
+        overrides: [
+          {
+            files: ["**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
+            rules: bunTestRules,
+          },
+        ],
       }),
     );
     const tsconfig = parseJson(read("tsconfig.json"));
@@ -212,7 +218,7 @@ describe("shared tooling adoption", () => {
         return [name, String(command)];
       }),
     );
-    expect(scripts.build).not.toContain("build:package");
+    expect(scripts["build"]).not.toContain("build:package");
     expect(scripts["build:js"]).not.toContain("build:package");
     expect(scripts["build:single-thread-package"]).toContain(
       "build-single-thread.mjs",
@@ -259,7 +265,7 @@ describe("shared tooling adoption", () => {
       if (!command || resolved.has(command)) continue;
       resolved.add(command);
       for (const match of command.matchAll(/bun run ([\w:-]+)/g)) {
-        const dependency = scripts[match[1]];
+        const dependency = scripts[text(match[1], "script name")];
         if (typeof dependency === "string") {
           pending.push(dependency);
         }
@@ -269,7 +275,7 @@ describe("shared tooling adoption", () => {
     expect(scripts["test:single-thread"]).toBe(
       "bun --config=bunfig.single-thread.toml test",
     );
-    expect(scripts.test).not.toContain("single-thread");
+    expect(scripts["test"]).not.toContain("single-thread");
     expect(read("bunfig.toml")).toContain(
       'pathIgnorePatterns = ["single-thread-test"]',
     );
