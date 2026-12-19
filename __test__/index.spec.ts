@@ -119,6 +119,23 @@ describe("RegexSet", () => {
     expect(which).not.toContain(1);
   });
 
+  // fast-check seed -1142859973, path 243:1:3:4.
+  test("whole-word alternatives can pass at different ends from the same start", () => {
+    const rs = new RegexSet([/[A-Z][a-z]+\B/im, String.raw`\w+(?!\d)`], {
+      wholeWords: true,
+    });
+    expect(rs.whichMatch("test")).toEqual([1]);
+    expect(rs.isMatch("test")).toBe(true);
+    expect(rs.findIter("test").map((match) => match.pattern)).toEqual([1]);
+  });
+
+  test("whichMatch includes nested patterns without changing span selection", () => {
+    const rs = new RegexSet(["foo", "o", "oo", "foo"]);
+    expect(rs.whichMatch("foo")).toEqual([0, 1, 2, 3]);
+    expect(rs.findIter("foo").map((match) => match.pattern)).toEqual([0]);
+    expect(rs.replaceAll("foo", ["A", "B", "C", "D"])).toBe("A");
+  });
+
   test("replaceAll", () => {
     const rs = new RegexSet(["\\d{2}\\.\\d{2}\\.\\d{4}", "\\+?\\d{9,12}"]);
     const result = rs.replaceAll("Born 15.03.1990, phone +420123456789", [
@@ -869,6 +886,8 @@ describe("large JS-compatible lookaround fallback", () => {
     const rs = new RegexSet([String.raw`\d+`, pattern]);
     const matches = rs.findIter('42 (this "Agreement"), among Twitter, Inc.');
 
+    const mixed = new RegexSet([pattern, "Twitter", "Inc"]);
+    expect(mixed.whichMatch("Twitter, Inc.")).toEqual([0, 1, 2]);
     expect(matches.map((m) => [m.pattern, m.text])).toEqual([
       [0, "42"],
       [1, "Twitter, Inc."],

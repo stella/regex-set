@@ -249,14 +249,14 @@ The benchmark harness covers:
 
 ## API
 
-| Method                                | Returns    | Description                   |
-| ------------------------------------- | ---------- | ----------------------------- |
-| `new RegexSet(patterns, options?)`    | instance   | Compile patterns              |
-| `.findIter(haystack)`                 | `Match[]`  | All non-overlapping matches   |
-| `.isMatch(haystack)`                  | `boolean`  | Any pattern matches?          |
-| `.whichMatch(haystack)`               | `number[]` | Which pattern indices matched |
-| `.replaceAll(haystack, replacements)` | `string`   | Replace matches               |
-| `.patternCount`                       | `number`   | Number of patterns            |
+| Method                                | Returns    | Description                                                               |
+| ------------------------------------- | ---------- | ------------------------------------------------------------------------- |
+| `new RegexSet(patterns, options?)`    | instance   | Compile patterns                                                          |
+| `.findIter(haystack)`                 | `Match[]`  | All non-overlapping matches                                               |
+| `.isMatch(haystack)`                  | `boolean`  | Any pattern matches?                                                      |
+| `.whichMatch(haystack)`               | `number[]` | All matching indices in declaration order, including overlapping patterns |
+| `.replaceAll(haystack, replacements)` | `string`   | Replace matches                                                           |
+| `.patternCount`                       | `number`   | Number of patterns                                                        |
 
 ### Types
 

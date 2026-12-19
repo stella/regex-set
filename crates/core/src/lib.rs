@@ -21,11 +21,11 @@
 )]
 
 use regex_automata::{
-  Anchored, Input, Match as AutomataMatch,
+  Anchored, Input, Match as AutomataMatch, MatchKind, PatternSet,
   dfa::{Automaton, dense, regex::Regex as DfaRegex},
   meta::Regex as MetaRegex,
 };
-use std::{error, fmt, panic};
+use std::{error, fmt, panic, sync::OnceLock};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -926,16 +926,9 @@ impl Verifier {
         true
       }
       Verifier::Complex(re) => {
-        let ctx_start = start.saturating_sub(20);
-        let ctx_end = (end + 20).min(haystack.len());
-        let ctx_start = floor_char_boundary(haystack, ctx_start);
-        let ctx_end = ceil_char_boundary(haystack, ctx_end);
-        let window = &haystack[ctx_start..ctx_end];
-        let offset = start - ctx_start;
-        // Must match exactly at offset.
-        safe_fancy_find(re, window, offset)
-          .as_ref()
-          .is_some_and(|&(s, _)| s == offset)
+        // Assertions can inspect arbitrarily distant context, including
+        // the true start and end of the input.
+        safe_fancy_find(re, haystack, start).is_some_and(|(s, _)| s == start)
       }
     }
   }
@@ -1381,6 +1374,15 @@ fn try_verifier_fallback(
   end: usize,
   mode: &BoundaryMode,
 ) -> Option<(usize, usize)> {
+  // Backtracking can change the end, never the leading boundary.
+  let leading = EdgeBoundaries {
+    trailing_b: false,
+    trailing_big_b: false,
+    ..pi.boundaries
+  };
+  if !leading.check_with_mode(haystack, start, end, mode) {
+    return None;
+  }
   try_fancy_fallback(pi, haystack, start, mode)
     .or_else(|| try_shorter_verified_match(pi, haystack, start, end, mode))
 }
@@ -1438,6 +1440,66 @@ struct FallbackPattern {
   boundaries: EdgeBoundaries,
   candidate: Option<MetaRegex>,
   context: usize,
+}
+
+fn fallback_matches(
+  fb: &FallbackPattern,
+  haystack: &str,
+  mode: &BoundaryMode,
+) -> bool {
+  let mut pos = 0;
+  while pos <= haystack.len() {
+    if let Some(ref candidate) = fb.candidate {
+      let input = Input::new(haystack).range(pos..);
+      let Some(m) = candidate.find(input) else {
+        break;
+      };
+      if verify_fallback_at(fb, haystack, m.start(), m.end(), mode).is_some() {
+        return true;
+      }
+      pos = next_char_pos(haystack, m.start());
+      continue;
+    }
+
+    match safe_fancy_find_result(&fb.regex, haystack, pos) {
+      Ok(Some((ms, me))) => {
+        let passes = !fb.boundaries.has_any()
+          || fb.boundaries.check_with_mode(haystack, ms, me, mode);
+        if passes {
+          return true;
+        }
+        pos = next_char_pos(haystack, ms);
+      }
+      Ok(None) => break,
+      Err(()) => pos = next_char_pos(haystack, pos),
+    }
+  }
+  false
+}
+
+fn verified_presence(
+  regex: &MetaRegex,
+  pi: &PatternInfo,
+  haystack: &str,
+  mode: &BoundaryMode,
+) -> bool {
+  let mut pos = 0;
+  while pos <= haystack.len() {
+    let Some(m) = regex.find(Input::new(haystack).range(pos..)) else {
+      break;
+    };
+    match check_match(haystack, m.start(), m.end(), pi, mode) {
+      Ok(()) => return true,
+      Err(_)
+        if try_verifier_fallback(pi, haystack, m.start(), m.end(), mode)
+          .is_some() =>
+      {
+        return true;
+      }
+      Err(_) => pos = next_char_pos(haystack, m.start()),
+    }
+  }
+  false
 }
 
 /// A verified match: (original_pattern_index,
@@ -1880,11 +1942,26 @@ fn fingerprint_byte(hash: u64, byte: u8) -> u64 {
   (hash ^ u64::from(byte)).wrapping_mul(PREPARED_FINGERPRINT_PRIME)
 }
 
+// Keep presence queries separate from leftmost span selection. An all-match
+// automaton identifies overlapping candidates in one scan, but cannot supply
+// the spans needed to check stripped word boundaries.
+#[derive(Default)]
+struct FastPresence {
+  all: OnceLock<Option<MetaRegex>>,
+  checks: OnceLock<Vec<OnceLock<Option<MetaRegex>>>>,
+  ascii: OnceLock<Option<MetaRegex>>,
+}
+
 pub struct RegexSet {
   /// Fast DFA: patterns with Verifier::None
   /// and no \B boundaries.
   fast_multi: Option<MultiRegex>,
   fast_info: Vec<PatternInfo>,
+  // Leftmost search and all-pattern presence require different automata.
+  // Keep the latter off the construction and prepared-load paths.
+  fast_sources: Vec<String>,
+  fast_presence: FastPresence,
+  fast_edges: OnceLock<Option<MetaRegex>>,
   /// Slow DFA: patterns with verifiers or \B.
   /// Uses manual loop with shadowed check.
   slow_multi: Option<MultiRegex>,
@@ -1893,8 +1970,7 @@ pub struct RegexSet {
   fallbacks: Vec<FallbackPattern>,
   pattern_count: u32,
   pattern_count_usize: usize,
-  has_boundaryless_pattern: bool,
-  has_heterogeneous_boundaries: bool,
+  slow_boundaries_can_differ: bool,
   unicode_wb: bool,
 }
 
@@ -2107,32 +2183,30 @@ impl RegexSet {
     let fast_multi = build_prepared_multi(&fast_cores, prepared)?;
     let slow_multi = build_prepared_multi(&slow_cores, prepared)?;
 
-    let all_info: Vec<&PatternInfo> =
-      fast_info.iter().chain(slow_info.iter()).collect();
-    let has_boundaryless_pattern =
-      all_info.iter().any(|pi| !pi.boundaries.has_any());
-    let has_heterogeneous_boundaries = if all_info.len() < 2 {
-      false
-    } else {
-      let first = &all_info[0].boundaries;
-      all_info.iter().any(|pi| {
-        pi.boundaries.leading_b != first.leading_b
-          || pi.boundaries.trailing_b != first.trailing_b
-          || pi.boundaries.leading_big_b != first.leading_big_b
-          || pi.boundaries.trailing_big_b != first.trailing_big_b
-      })
-    };
+    // A shared start only implies the same boundary verdict for identical
+    // leading checks. Even identical trailing checks can see different ends.
+    let slow_boundaries_can_differ = slow_info.first().is_some_and(|first| {
+      slow_info.len() > 1
+        && slow_info.iter().any(|pi| {
+          pi.boundaries.trailing_b
+            || pi.boundaries.trailing_big_b
+            || pi.boundaries.leading_b != first.boundaries.leading_b
+            || pi.boundaries.leading_big_b != first.boundaries.leading_big_b
+        })
+    });
 
     Ok(Self {
       fast_multi,
       fast_info,
+      fast_sources: fast_cores,
+      fast_presence: FastPresence::default(),
+      fast_edges: OnceLock::new(),
       slow_multi,
       slow_info,
       fallbacks,
       pattern_count,
       pattern_count_usize,
-      has_boundaryless_pattern,
-      has_heterogeneous_boundaries,
+      slow_boundaries_can_differ,
       unicode_wb,
     })
   }
@@ -2153,11 +2227,7 @@ impl RegexSet {
 
   // ── Core match collection (single source) ──
 
-  /// Collect all verified matches from both the
-  /// multi-DFA and fallback patterns. This is the
-  /// single source of truth for match logic —
-  /// is_match, find_iter, which_match, and
-  /// replace_all all delegate here.
+  /// Boundary policy shared by span selection and pattern presence.
   fn boundary_mode(&self, haystack: &str) -> BoundaryMode {
     let any_boundaries = self
       .fast_info
@@ -2194,9 +2264,9 @@ impl RegexSet {
     let mode = self.boundary_mode(haystack);
 
     // Fast DFA: single-pass find_iter.
-    // Checks boundaries + inline verifiers (None
-    // or Inline char checks — never Complex).
+    // A rejected span can hide another valid start or end.
     if let Some(ref multi) = self.fast_multi {
+      let mut rejected = false;
       multi.for_each_match(haystack, |m| {
         let pi = &self.fast_info[m.pattern().as_usize()];
         let boundary_ok = !pi.boundaries.has_any()
@@ -2205,8 +2275,24 @@ impl RegexSet {
             .check_with_mode(haystack, m.start(), m.end(), &mode);
         if boundary_ok && pi.verifier.check(haystack, m.start(), m.end()) {
           all.push((pi.original_index, m.start(), m.end()));
+        } else {
+          rejected = true;
         }
       });
+      if rejected
+        && haystack.is_ascii()
+        && let Some(regex) =
+          self.ascii_edge_regex(&self.fast_edges, MatchKind::LeftmostFirst)
+      {
+        all.clear();
+        all.extend(regex.find_iter(haystack).map(|m| {
+          (
+            self.fast_info[m.pattern().as_usize()].original_index,
+            m.start(),
+            m.end(),
+          )
+        }));
+      }
     }
 
     // Slow DFA: manual loop with shadowed check.
@@ -2224,20 +2310,19 @@ impl RegexSet {
                 pos = m.end().max(pos + 1);
               }
               Err(ref rej) => {
-                let fancy_match = if matches!(rej, Rejection::Verifier) {
-                  try_verifier_fallback(pi, haystack, m.start(), m.end(), &mode)
-                } else {
-                  None
-                };
+                let fancy_match = try_verifier_fallback(
+                  pi,
+                  haystack,
+                  m.start(),
+                  m.end(),
+                  &mode,
+                );
 
                 if let Some((fs, fe)) = fancy_match {
                   all.push((pi.original_index, fs, fe));
                   // Also check shadowed patterns:
                   // other patterns may have a valid
                   // match at the same start position.
-                  // Guard is always true here (rej is
-                  // Verifier), kept for symmetry with
-                  // the else-if branch below.
                   let alt_end = if self.needs_shadowed_check(rej) {
                     if let Some(alt) = self.find_shadowed_slow(
                       haystack,
@@ -2366,14 +2451,13 @@ impl RegexSet {
         }
         match check_match(haystack, m.start(), m.end(), pi, mode) {
           Ok(()) => return Some((pi.original_index, m.start(), m.end())),
-          Err(Rejection::Verifier) => {
+          Err(_) => {
             if let Some((start, end)) =
               try_verifier_fallback(pi, haystack, m.start(), m.end(), mode)
             {
               return Some((pi.original_index, start, end));
             }
           }
-          Err(Rejection::Boundary) => {}
         }
       }
     }
@@ -2383,9 +2467,7 @@ impl RegexSet {
   fn needs_shadowed_check(&self, rejection: &Rejection) -> bool {
     match rejection {
       Rejection::Verifier => true,
-      Rejection::Boundary => {
-        self.has_boundaryless_pattern || self.has_heterogeneous_boundaries
-      }
+      Rejection::Boundary => self.slow_boundaries_can_differ,
     }
   }
 
@@ -2394,17 +2476,21 @@ impl RegexSet {
   fn is_match_inner(&self, haystack: &str) -> bool {
     let mode = self.boundary_mode(haystack);
 
-    // Fast DFA
+    // A selected span rejected at its boundaries can hide a valid
+    // independent match. Retry only after all selected spans failed.
     if let Some(ref multi) = self.fast_multi {
+      let mut rejected = false;
       let found = multi.any_match(haystack, |m| {
         let pi = &self.fast_info[m.pattern().as_usize()];
-        let boundary_ok = !pi.boundaries.has_any()
-          || pi
-            .boundaries
-            .check_with_mode(haystack, m.start(), m.end(), &mode);
-        boundary_ok && pi.verifier.check(haystack, m.start(), m.end())
+        let valid =
+          check_match(haystack, m.start(), m.end(), pi, &mode).is_ok();
+        rejected |= !valid;
+        valid
       });
-      if found {
+      if found
+        || (rejected
+          && self.fast_matching_indices(haystack, &mode).next().is_some())
+      {
         return true;
       }
     }
@@ -2421,15 +2507,14 @@ impl RegexSet {
             match check_match(haystack, m.start(), m.end(), pi, &mode) {
               Ok(()) => return true,
               Err(ref rej) => {
-                if matches!(rej, Rejection::Verifier)
-                  && try_verifier_fallback(
-                    pi,
-                    haystack,
-                    m.start(),
-                    m.end(),
-                    &mode,
-                  )
-                  .is_some()
+                if try_verifier_fallback(
+                  pi,
+                  haystack,
+                  m.start(),
+                  m.end(),
+                  &mode,
+                )
+                .is_some()
                 {
                   return true;
                 }
@@ -2449,38 +2534,24 @@ impl RegexSet {
       }
     }
 
-    for fb in &self.fallbacks {
-      let mut pos = 0;
-      while pos <= haystack.len() {
-        if let Some(ref candidate) = fb.candidate {
-          let input = Input::new(haystack).range(pos..);
-          let Some(m) = candidate.find(input) else {
-            break;
-          };
-          if verify_fallback_at(fb, haystack, m.start(), m.end(), &mode)
-            .is_some()
-          {
-            return true;
-          }
-          pos = next_char_pos(haystack, m.start());
-          continue;
-        }
-
-        match safe_fancy_find_result(&fb.regex, haystack, pos) {
-          Ok(Some((ms, me))) => {
-            let passes = !fb.boundaries.has_any()
-              || fb.boundaries.check_with_mode(haystack, ms, me, &mode);
-            if passes {
-              return true;
-            }
-            pos = ms + 1;
-          }
-          Ok(None) => break,
-          Err(()) => pos = next_char_pos(haystack, pos),
-        }
-      }
+    // An ASCII internal boundary in the aggregate can miss candidates
+    // adjacent to non-ASCII word characters.
+    if !self.slow_info.is_empty()
+      && !haystack.is_ascii()
+      && self.slow_info.iter().any(|pi| {
+        pi.has_internal_b
+          && pi
+            .individual
+            .as_ref()
+            .is_some_and(|regex| verified_presence(regex, pi, haystack, &mode))
+      })
+    {
+      return true;
     }
-    false
+    self
+      .fallbacks
+      .iter()
+      .any(|fb| fallback_matches(fb, haystack, &mode))
   }
 
   fn find_iter_packed_inner(&self, haystack: &str) -> Result<Vec<u32>> {
@@ -2603,25 +2674,118 @@ impl RegexSet {
     self.find_iter_packed_bytes_inner(text)
   }
 
+  // On ASCII input the native and external boundary policies coincide.
+  // Restoring the assertions lets the engine backtrack to another end at
+  // the same start, without manually probing every substring.
+  fn ascii_edge_regex<'a>(
+    &self,
+    cache: &'a OnceLock<Option<MetaRegex>>,
+    kind: MatchKind,
+  ) -> Option<&'a MetaRegex> {
+    cache
+      .get_or_init(|| {
+        let patterns = self
+          .fast_sources
+          .iter()
+          .zip(&self.fast_info)
+          .map(|(source, pi)| {
+            restore_edge_boundaries(&format!("(?:{source})"), &pi.boundaries)
+          })
+          .collect::<Vec<_>>();
+        MetaRegex::builder()
+          .configure(MetaRegex::config().match_kind(kind))
+          .build_many(&patterns)
+          .ok()
+      })
+      .as_ref()
+  }
+
+  fn fast_matching_indices<'a>(
+    &'a self,
+    haystack: &'a str,
+    mode: &'a BoundaryMode,
+  ) -> impl Iterator<Item = u32> + 'a {
+    let presence = &self.fast_presence;
+    let edges = if self.fast_info.iter().any(|pi| pi.boundaries.has_any())
+      && haystack.is_ascii()
+    {
+      self.ascii_edge_regex(&presence.ascii, MatchKind::All)
+    } else {
+      None
+    };
+    let aggregate = edges.or_else(|| {
+      presence
+        .all
+        .get_or_init(|| {
+          MetaRegex::builder()
+            .configure(MetaRegex::config().match_kind(MatchKind::All))
+            .build_many(&self.fast_sources)
+            .ok()
+        })
+        .as_ref()
+    });
+    let mut candidates = PatternSet::new(self.fast_info.len());
+    if let Some(regex) = aggregate {
+      regex.which_overlapping_matches(&Input::new(haystack), &mut candidates);
+    }
+    self
+      .fast_info
+      .iter()
+      .enumerate()
+      .filter_map(move |(index, pi)| {
+        if aggregate.is_some() {
+          if !candidates.contains(regex_automata::PatternID::must(index)) {
+            return None;
+          }
+          if edges.is_some() || !pi.boundaries.has_any() {
+            return Some(pi.original_index);
+          }
+        }
+        let checks = presence
+          .checks
+          .get_or_init(|| vec![OnceLock::new(); self.fast_sources.len()]);
+        let regex = checks[index]
+          .get_or_init(|| MetaRegex::new(&self.fast_sources[index]).ok())
+          .as_ref()?;
+        verified_presence(regex, pi, haystack, mode)
+          .then_some(pi.original_index)
+      })
+  }
+
+  /// Return every matching pattern index once, in declaration order.
   #[must_use]
   pub fn which_match(&self, haystack: &str) -> Vec<u32> {
-    let (all, _) = self.collect_matches(haystack);
-    let mut seen = vec![false; self.pattern_count_usize];
+    if self.pattern_count == 1 {
+      return if self.is_match(haystack) {
+        vec![0]
+      } else {
+        Vec::new()
+      };
+    }
+    let mode = self.boundary_mode(haystack);
     let mut result = Vec::new();
-    for (pat, _, _) in all {
-      let Ok(idx) = pattern_index_to_usize(pat) else {
-        continue;
-      };
-      let Some(is_seen) = seen.get_mut(idx) else {
-        continue;
-      };
-      if !*is_seen {
-        *is_seen = true;
-        result.push(pat);
+    if self.fast_multi.is_some() {
+      result.extend(self.fast_matching_indices(haystack, &mode));
+    }
+    for pi in &self.slow_info {
+      if pi
+        .individual
+        .as_ref()
+        .is_some_and(|regex| verified_presence(regex, pi, haystack, &mode))
+      {
+        result.push(pi.original_index);
       }
     }
+    for fb in &self.fallbacks {
+      if fallback_matches(fb, haystack, &mode) {
+        result.push(fb.original_index);
+      }
+    }
+    result.sort_unstable();
+    result.dedup();
     result
   }
+
   pub fn replace_all(
     &self,
     haystack: &str,
@@ -2767,6 +2931,82 @@ mod tests {
     let pattern = r"foo(?=\s|[.,;!?)]|$)bar";
 
     assert_eq!(strip_fallback_candidate_str(pattern), "foobar");
+  }
+
+  #[test]
+  fn presence_retains_surrounding_context_and_overlapping_starts() -> Result<()>
+  {
+    for (sources, text, whole_words, expected) in [
+      (vec!["a|ab", "z"], "ab", true, vec![0]),
+      (vec!["(?:a|ab)(?!x)", "z"], "ab", true, vec![0]),
+      (vec!["xfoo-", "foo-foo"], "xfoo-foo-foo", true, vec![0, 1]),
+      (vec!["foo-foo"], "xfoo-foo-foo", true, vec![0]),
+      (vec![r"\w\b!", "z"], "é!", false, vec![0]),
+      (vec![r"\w\b!"], "é!", false, vec![0]),
+      (
+        vec!["a(?=x)", "a(?!.*z)"],
+        "axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxz",
+        false,
+        vec![0],
+      ),
+      (
+        vec!["a(?!.*z)"],
+        "axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxz",
+        false,
+        vec![],
+      ),
+    ] {
+      let options = Options::builder().whole_words(whole_words).build();
+      let patterns = sources.into_iter().map(String::from).collect::<Vec<_>>();
+      let set = RegexSet::new(patterns, options)?;
+      assert_eq!(set.which_match(text), expected, "{text}");
+      assert_eq!(set.is_match(text), !expected.is_empty(), "{text}");
+      if text == "ab" {
+        assert_eq!(set.collect_matches(text).0, vec![(0, 0, 2)]);
+      }
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn presence_reports_each_overlapping_pattern_after_preparation() -> Result<()>
+  {
+    for (sources, text, whole_words) in [
+      (
+        vec!["cat", "category", "cat", "agory", "eg"],
+        "category",
+        false,
+      ),
+      (vec![r"\d{2}\.\d{2}\.\d{4}", r"\d{4}"], "15.03.1990", false),
+      (vec!["foo", "foo-bar", "bar"], "foo-bar", true),
+      (vec!["cat", "category"], "category", true),
+      (vec![r"(?i:[a-z]+\B)", r"\w+(?!\d)"], "test", true),
+      (
+        vec!["foo(?=bar)", "foo(?=b)", "foo(?=baz)", "o", "bar"],
+        "foobar",
+        false,
+      ),
+      (vec![r"(é)\1", "é", "éé"], "xéé", false),
+    ] {
+      let options = Options::builder().whole_words(whole_words).build();
+      let patterns = sources.into_iter().map(String::from).collect::<Vec<_>>();
+      let mut expected = Vec::new();
+      for (index, pattern) in patterns.iter().enumerate() {
+        if RegexSet::new(vec![pattern.clone()], options)?.is_match(text) {
+          expected.push(usize_to_u32("pattern", index)?);
+        }
+      }
+      let artifact = RegexSet::prepare(patterns.clone(), options)?;
+      for set in [
+        RegexSet::new(patterns.clone(), options)?,
+        RegexSet::with_prepared(patterns, options, &artifact)?,
+      ] {
+        assert_eq!(set.which_match(text), expected, "{text}");
+        assert_eq!(set.is_match(text), !expected.is_empty(), "{text}");
+        assert_eq!(set.which_match(""), Vec::<u32>::new(), "{text}");
+      }
+    }
+    Ok(())
   }
 
   #[test]
