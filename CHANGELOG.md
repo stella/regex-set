@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.2
+
+### Patch Changes
+
+- [#321](https://github.com/stella/regex-set/pull/321) [`089f42d`](https://github.com/stella/regex-set/commit/089f42d1274f8bfdd8206c0049f3b942a9f24a23) Thanks [@jan-kubica](https://github.com/jan-kubica)! - Report every matching pattern index in declaration order from whichMatch, including nested, duplicate and overlapping patterns. Span selection for findIter and replaceAll is unchanged.
+
 ## 1.1.1
 
 ### Patch Changes
