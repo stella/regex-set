@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.3
+
+### Patch Changes
+
+- [#323](https://github.com/stella/regex-set/pull/323) [`14f00ec`](https://github.com/stella/regex-set/commit/14f00ec899bb91dc406010ec72e256ad4158bac1) Thanks [@jan-kubica](https://github.com/jan-kubica)! - Retry bounded alternatives at the same start when a whole-word match ends early in multilingual text.
+
 ## 1.1.2
 
 ### Patch Changes
