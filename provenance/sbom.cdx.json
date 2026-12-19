@@ -1114,7 +1114,7 @@
       "version": "0.3.14"
     },
     {
-      "bom-ref": "pkg:cargo/fancy-regex@0.20.0",
+      "bom-ref": "pkg:cargo/fancy-regex@0.21.0",
       "evidence": {
         "identity": [
           {
@@ -1135,7 +1135,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "20ed7f62ce0ae0da1a8b93c3c7104ab7e0760a74491e097c701fff966e945390"
+          "content": "f4c0c707940e9d2a4b631e00c38ca68e562893adadfb411ec81e4dad22e052f2"
         }
       ],
       "licenses": [
@@ -1152,9 +1152,9 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/fancy-regex@0.20.0",
+      "purl": "pkg:cargo/fancy-regex@0.21.0",
       "type": "library",
-      "version": "0.20.0"
+      "version": "0.21.0"
     },
     {
       "bom-ref": "pkg:cargo/fastrand@2.5.0",
@@ -4248,7 +4248,7 @@
           "name": "toyobayashi"
         }
       ],
-      "bom-ref": "pkg:npm/@emnapi/runtime@2.0.0-beta.3",
+      "bom-ref": "pkg:npm/@emnapi/runtime@2.0.0-beta.6",
       "description": "emnapi runtime",
       "evidence": {
         "identity": [
@@ -4292,10 +4292,10 @@
           "value": "node_modules/@emnapi/runtime/package.json"
         }
       ],
-      "purl": "pkg:npm/%40emnapi/runtime@2.0.0-beta.3",
+      "purl": "pkg:npm/%40emnapi/runtime@2.0.0-beta.6",
       "scope": "required",
       "type": "library",
-      "version": "2.0.0-beta.3"
+      "version": "2.0.0-beta.6"
     },
     {
       "authors": [
@@ -4303,7 +4303,7 @@
           "name": "LongYinan (https://github.com/Brooooooklyn)"
         }
       ],
-      "bom-ref": "pkg:npm/@napi-rs/wasm-runtime@1.2.7",
+      "bom-ref": "pkg:npm/@napi-rs/wasm-runtime@1.3.0",
       "description": "Runtime and polyfill for wasm targets",
       "evidence": {
         "identity": [
@@ -4355,13 +4355,68 @@
           "value": "node_modules/@napi-rs/wasm-runtime/package.json"
         }
       ],
-      "purl": "pkg:npm/%40napi-rs/wasm-runtime@1.2.7",
+      "purl": "pkg:npm/%40napi-rs/wasm-runtime@1.3.0",
       "scope": "required",
       "type": "library",
-      "version": "1.2.7"
+      "version": "1.3.0"
     },
     {
       "bom-ref": "pkg:npm/acorn@8.19.0",
+      "description": "ECMAScript parser",
+      "evidence": {
+        "identity": [
+          {
+            "concludedValue": "node_modules/@stll/oxlint-config/node_modules/acorn/package.json",
+            "confidence": 0.7,
+            "field": "purl",
+            "methods": [
+              {
+                "confidence": 0.7,
+                "technique": "manifest-analysis",
+                "value": "node_modules/@stll/oxlint-config/node_modules/acorn/package.json"
+              }
+            ]
+          }
+        ],
+        "occurrences": [
+          {
+            "location": "scripts/generated-loader-normalization.test.mjs#1"
+          }
+        ]
+      },
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/acornjs/acorn"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/acornjs/acorn.git"
+        }
+      ],
+      "group": "",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT",
+            "url": "https://opensource.org/licenses/MIT"
+          }
+        }
+      ],
+      "name": "acorn",
+      "properties": [
+        {
+          "name": "SrcFile",
+          "value": "node_modules/@stll/oxlint-config/node_modules/acorn/package.json"
+        }
+      ],
+      "purl": "pkg:npm/acorn@8.19.0",
+      "scope": "required",
+      "type": "library",
+      "version": "8.19.0"
+    },
+    {
+      "bom-ref": "pkg:npm/acorn@8.19.2",
       "description": "ECMAScript parser",
       "evidence": {
         "identity": [
@@ -4410,10 +4465,10 @@
           "value": "node_modules/acorn/package.json"
         }
       ],
-      "purl": "pkg:npm/acorn@8.19.0",
+      "purl": "pkg:npm/acorn@8.19.2",
       "scope": "required",
       "type": "library",
-      "version": "8.19.0"
+      "version": "8.19.2"
     },
     {
       "authors": [
@@ -4630,7 +4685,7 @@
         "pkg:cargo/regex-automata@0.4.19",
         "pkg:cargo/regex-syntax@0.8.12"
       ],
-      "ref": "pkg:cargo/fancy-regex@0.20.0"
+      "ref": "pkg:cargo/fancy-regex@0.21.0"
     },
     {
       "dependsOn": [],
@@ -4978,7 +5033,7 @@
     {
       "dependsOn": [
         "pkg:cargo/bon@3.10.3",
-        "pkg:cargo/fancy-regex@0.20.0",
+        "pkg:cargo/fancy-regex@0.21.0",
         "pkg:cargo/proptest@1.12.0",
         "pkg:cargo/regex-automata@0.4.19",
         "pkg:cargo/regex-syntax@0.8.12",

@@ -7,9 +7,10 @@ This file is a generated inventory of detected third-party components and declar
 Some licenses may require additional attribution text or redistribution steps.
 
 Project: root
-- @emnapi/runtime 2.0.0-beta.3 — MIT
-- @napi-rs/wasm-runtime 1.2.7 — MIT
+- @emnapi/runtime 2.0.0-beta.6 — MIT
+- @napi-rs/wasm-runtime 1.3.0 — MIT
 - acorn 8.19.0 — MIT
+- acorn 8.19.2 — MIT
 - aho-corasick 1.1.5 — MIT OR Unlicense
 - autocfg 1.5.1 — Apache-2.0 OR MIT
 - bit-set 0.11.1 — Apache-2.0 OR MIT
@@ -34,7 +35,7 @@ Project: root
 - darling_macro 0.24.1 — MIT
 - equivalent 1.0.3 — Apache-2.0 OR MIT
 - errno 0.3.14 — Apache-2.0 OR MIT
-- fancy-regex 0.20.0 — MIT
+- fancy-regex 0.21.0 — MIT
 - fastrand 2.5.0 — Apache-2.0 OR MIT
 - fnv 1.0.7 — Apache-2.0 / MIT
 - futures 0.3.34 — Apache-2.0 OR MIT
