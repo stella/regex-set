@@ -1477,8 +1477,24 @@ fn fallback_matches(
   false
 }
 
+// The extractor bounds both expansion and literal size, preserving branch
+// order. It drops assertions and may emit prefixes, neither of which can
+// stand in for a complete match.
+fn exact_alternatives(source: &str) -> Option<regex_syntax::hir::literal::Seq> {
+  let hir = regex_syntax::parse(source).ok()?;
+  let properties = hir.properties();
+  let maximum = properties.maximum_len()?;
+  if !properties.look_set().is_empty()
+    || properties.minimum_len() == Some(maximum)
+  {
+    return None;
+  }
+  let literals = regex_syntax::hir::literal::Extractor::new().extract(&hir);
+  literals.is_exact().then_some(literals)
+}
+
 fn verified_presence(
-  alternate_end: impl Fn(usize) -> bool,
+  retry: impl Fn(usize, usize) -> bool,
   regex: &MetaRegex,
   pi: &PatternInfo,
   haystack: &str,
@@ -1491,13 +1507,7 @@ fn verified_presence(
     };
     match check_match(haystack, m.start(), m.end(), pi, mode) {
       Ok(()) => return true,
-      Err(_)
-        if try_verifier_fallback(pi, haystack, m.start(), m.end(), mode)
-          .is_some() =>
-      {
-        return true;
-      }
-      Err(_) if alternate_end(m.start()) => return true,
+      Err(_) if retry(m.start(), m.end()) => return true,
       Err(_) => pos = next_char_pos(haystack, m.start()),
     }
   }
@@ -1964,7 +1974,8 @@ pub struct RegexSet {
   fast_sources: Vec<String>,
   fast_presence: FastPresence,
   fast_edges: OnceLock<Option<MetaRegex>>,
-  alternate_ends: OnceLock<Vec<OnceLock<Option<MetaRegex>>>>,
+  alternate_ends:
+    OnceLock<Vec<OnceLock<Option<regex_syntax::hir::literal::Seq>>>>,
   /// Slow DFA: patterns with verifiers or \B.
   /// Uses manual loop with shadowed check.
   slow_multi: Option<MultiRegex>,
@@ -2550,7 +2561,15 @@ impl RegexSet {
       && self.slow_info.iter().any(|pi| {
         pi.has_internal_b
           && pi.individual.as_ref().is_some_and(|regex| {
-            verified_presence(|_| false, regex, pi, haystack, &mode)
+            verified_presence(
+              |start, end| {
+                try_verifier_fallback(pi, haystack, start, end, &mode).is_some()
+              },
+              regex,
+              pi,
+              haystack,
+              &mode,
+            )
           })
       })
     {
@@ -2704,23 +2723,17 @@ impl RegexSet {
     let checks = self
       .alternate_ends
       .get_or_init(|| vec![OnceLock::new(); self.fast_sources.len()]);
-    let regex = checks[index]
-      .get_or_init(|| {
-        let source = &self.fast_sources[index];
-        // Unbounded retries at many candidate starts could rescan every suffix.
-        let hir = regex_syntax::parse(source).ok()?;
-        let maximum = hir.properties().maximum_len()?;
-        if hir.properties().minimum_len() == Some(maximum) {
-          return None;
-        }
-        MetaRegex::new(&format!(r"(?:{source})\b")).ok()
-      })
+    let alternatives = checks[index]
+      .get_or_init(|| exact_alternatives(&self.fast_sources[index]))
       .as_ref()?;
-    let input = Input::new(haystack).range(start..).anchored(Anchored::Yes);
-    let matched = regex.find(input)?;
-    boundaries
-      .check_with_mode(haystack, start, matched.end(), mode)
-      .then_some(matched.end())
+    let suffix = haystack.as_bytes().get(start..)?;
+    alternatives.literals()?.iter().find_map(|literal| {
+      let bytes = literal.as_bytes();
+      let end = start.checked_add(bytes.len())?;
+      (suffix.starts_with(bytes)
+        && boundaries.check_with_mode(haystack, start, end, mode))
+      .then_some(end)
+    })
   }
 
   // On ASCII input the native and external boundary policies coincide.
@@ -2797,7 +2810,7 @@ impl RegexSet {
           .get_or_init(|| MetaRegex::new(&self.fast_sources[index]).ok())
           .as_ref()?;
         verified_presence(
-          |start| self.alternate_end(index, haystack, start, mode).is_some(),
+          |start, _| self.alternate_end(index, haystack, start, mode).is_some(),
           regex,
           pi,
           haystack,
@@ -2824,7 +2837,15 @@ impl RegexSet {
     }
     for pi in &self.slow_info {
       if pi.individual.as_ref().is_some_and(|regex| {
-        verified_presence(|_| false, regex, pi, haystack, &mode)
+        verified_presence(
+          |start, end| {
+            try_verifier_fallback(pi, haystack, start, end, &mode).is_some()
+          },
+          regex,
+          pi,
+          haystack,
+          &mode,
+        )
       }) {
         result.push(pi.original_index);
       }
@@ -2995,15 +3016,11 @@ mod tests {
         sources.into_iter().map(String::from).collect(),
         options,
       )?;
-      for text in ["ab", "ab č", "ab 🦊", "ab é ab", "ab e\u{301}", "ab 中文"]
+      for text in ["ab", "ab č", "ab 🦊", "ab\u{301}", "ab e\u{301}", "ab 中文"]
       {
         assert!(set.is_match(text), "{text}");
         assert_eq!(set.which_match(text), vec![0], "{text}");
-        assert_eq!(
-          set.collect_matches(text).0.first(),
-          Some(&(0, 0, 2)),
-          "{text}"
-        );
+        assert_eq!(set.find_iter_packed_bytes(text)?, vec![0, 0, 2], "{text}");
       }
       for text in ["abč", "éab"] {
         assert!(!set.is_match(text), "{text}");
@@ -3011,6 +3028,26 @@ mod tests {
         assert!(set.collect_matches(text).0.is_empty(), "{text}");
       }
     }
+    Ok(())
+  }
+
+  #[test]
+  fn alternate_ends_require_bounded_complete_literals() {
+    for source in [r"a|a.{0,4000}b", "a|a.*b", "a|ab$", "a|a{2,5000}"] {
+      assert!(exact_alternatives(source).is_none(), "{source}");
+    }
+  }
+
+  #[test]
+  fn alternate_ends_respect_ascii_word_mode() -> Result<()> {
+    let options = Options::builder()
+      .whole_words(true)
+      .unicode_boundaries(false)
+      .build();
+    let set = RegexSet::new(vec![String::from("a|ab")], options)?;
+    assert!(set.is_match("abč"));
+    assert_eq!(set.which_match("abč"), vec![0]);
+    assert_eq!(set.find_iter_packed_bytes("abč")?, vec![0, 0, 2]);
     Ok(())
   }
 
