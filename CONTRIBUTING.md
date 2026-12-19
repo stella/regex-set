@@ -19,7 +19,7 @@ bun run build       # native module
 bun run build:js    # JS/TS entrypoints
 bun test            # run tests
 bun run test:props  # property tests
-bun run lint        # oxlint
+bun run lint        # Bun lint and type checking
 bun run format      # bun fmt + rustfmt
 cargo clippy --all-targets --all-features -- -Dwarnings
 cargo fmt -- --check

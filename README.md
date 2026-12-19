@@ -369,7 +369,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --all -- --check
 ```
 
-Run `bun run typecheck` to check types with `bun check --no-pretty --all --project=tsconfig.json`.
+Run `bun run typecheck` to check types with `bun check -i --no-pretty --all --project=tsconfig.json`.
 CI runs it and checks that it rejects a seeded type error.
 Editors continue to use the TypeScript language service because Bun has no language server.
 Bun emits ESM bundles and declarations together for the native and WebAssembly packages.
