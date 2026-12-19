@@ -1086,7 +1086,7 @@ export class RegexSet {
     return selectNonOverlapping(matches);
   }
 
-  /** Which pattern indices matched (not where). */
+  /** Every matching index in declaration order, including overlapping patterns. */
   whichMatch(haystack: string): number[] {
     const seen = new Set<number>();
     for (const pattern of this._inner.whichMatch(haystack)) {
@@ -1101,7 +1101,9 @@ export class RegexSet {
         seen.add(fb.pattern);
       }
     }
-    return [...seen];
+    const indices = [...seen];
+    if (this._jsFallbacks.length > 0) indices.sort((a, b) => a - b);
+    return indices;
   }
 
   /**

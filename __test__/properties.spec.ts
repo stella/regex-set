@@ -729,6 +729,20 @@ describe("oracle: replaceAll ↔ findIter", () => {
 // ─── Oracle: whichMatch ↔ findIter ──────────
 
 describe("oracle: whichMatch ↔ findIter", () => {
+  test("overlapping prefixes, suffixes and duplicates match independently", () => {
+    fc.assert(
+      fc.property(safePattern, safePattern, safePattern, (a, b, c) => {
+        const text = a + b + c;
+        const patterns = [a + b, b, b + c, text, c, a + b, text + text];
+        const expected = patterns.flatMap((pattern, index) =>
+          text.includes(pattern) ? [index] : [],
+        );
+        expect(new RegexSet(patterns).whichMatch(text)).toEqual(expected);
+      }),
+      PARAMS,
+    );
+  });
+
   test("findIter patterns ⊆ whichMatch", () => {
     fc.assert(
       fc.property(

@@ -119,6 +119,13 @@ describe("RegexSet", () => {
     expect(which).not.toContain(1);
   });
 
+  test("whichMatch includes nested patterns without changing span selection", () => {
+    const rs = new RegexSet(["foo", "o", "oo", "foo"]);
+    expect(rs.whichMatch("foo")).toEqual([0, 1, 2, 3]);
+    expect(rs.findIter("foo").map((match) => match.pattern)).toEqual([0]);
+    expect(rs.replaceAll("foo", ["A", "B", "C", "D"])).toBe("A");
+  });
+
   test("replaceAll", () => {
     const rs = new RegexSet(["\\d{2}\\.\\d{2}\\.\\d{4}", "\\+?\\d{9,12}"]);
     const result = rs.replaceAll("Born 15.03.1990, phone +420123456789", [
@@ -869,6 +876,8 @@ describe("large JS-compatible lookaround fallback", () => {
     const rs = new RegexSet([String.raw`\d+`, pattern]);
     const matches = rs.findIter('42 (this "Agreement"), among Twitter, Inc.');
 
+    const mixed = new RegexSet([pattern, "Twitter", "Inc"]);
+    expect(mixed.whichMatch("Twitter, Inc.")).toEqual([0, 1, 2]);
     expect(matches.map((m) => [m.pattern, m.text])).toEqual([
       [0, "42"],
       [1, "Twitter, Inc."],
