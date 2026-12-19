@@ -119,6 +119,16 @@ describe("RegexSet", () => {
     expect(which).not.toContain(1);
   });
 
+  // fast-check seed -1142859973, path 243:1:3:4.
+  test("whole-word alternatives can pass at different ends from the same start", () => {
+    const rs = new RegexSet([/[A-Z][a-z]+\B/im, String.raw`\w+(?!\d)`], {
+      wholeWords: true,
+    });
+    expect(rs.whichMatch("test")).toEqual([1]);
+    expect(rs.isMatch("test")).toBe(true);
+    expect(rs.findIter("test").map((match) => match.pattern)).toEqual([1]);
+  });
+
   test("whichMatch includes nested patterns without changing span selection", () => {
     const rs = new RegexSet(["foo", "o", "oo", "foo"]);
     expect(rs.whichMatch("foo")).toEqual([0, 1, 2, 3]);

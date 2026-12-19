@@ -1984,8 +1984,7 @@ pub struct RegexSet {
   fallbacks: Vec<FallbackPattern>,
   pattern_count: u32,
   pattern_count_usize: usize,
-  has_boundaryless_pattern: bool,
-  has_heterogeneous_boundaries: bool,
+  slow_boundaries_can_differ: bool,
   unicode_wb: bool,
 }
 
@@ -2198,21 +2197,17 @@ impl RegexSet {
     let fast_multi = build_prepared_multi(&fast_cores, prepared)?;
     let slow_multi = build_prepared_multi(&slow_cores, prepared)?;
 
-    let all_info: Vec<&PatternInfo> =
-      fast_info.iter().chain(slow_info.iter()).collect();
-    let has_boundaryless_pattern =
-      all_info.iter().any(|pi| !pi.boundaries.has_any());
-    let has_heterogeneous_boundaries = if all_info.len() < 2 {
-      false
-    } else {
-      let first = &all_info[0].boundaries;
-      all_info.iter().any(|pi| {
-        pi.boundaries.leading_b != first.leading_b
-          || pi.boundaries.trailing_b != first.trailing_b
-          || pi.boundaries.leading_big_b != first.leading_big_b
-          || pi.boundaries.trailing_big_b != first.trailing_big_b
-      })
-    };
+    // A shared start only implies the same boundary verdict for identical
+    // leading checks. Even identical trailing checks can see different ends.
+    let slow_boundaries_can_differ = slow_info.first().is_some_and(|first| {
+      slow_info.len() > 1
+        && slow_info.iter().any(|pi| {
+          pi.boundaries.trailing_b
+            || pi.boundaries.trailing_big_b
+            || pi.boundaries.leading_b != first.boundaries.leading_b
+            || pi.boundaries.leading_big_b != first.boundaries.leading_big_b
+        })
+    });
 
     Ok(Self {
       fast_multi,
@@ -2224,8 +2219,7 @@ impl RegexSet {
       fallbacks,
       pattern_count,
       pattern_count_usize,
-      has_boundaryless_pattern,
-      has_heterogeneous_boundaries,
+      slow_boundaries_can_differ,
       unicode_wb,
     })
   }
@@ -2472,9 +2466,7 @@ impl RegexSet {
   fn needs_shadowed_check(&self, rejection: &Rejection) -> bool {
     match rejection {
       Rejection::Verifier => true,
-      Rejection::Boundary => {
-        self.has_boundaryless_pattern || self.has_heterogeneous_boundaries
-      }
+      Rejection::Boundary => self.slow_boundaries_can_differ,
     }
   }
 
@@ -2897,6 +2889,7 @@ mod tests {
       (vec![r"\d{2}\.\d{2}\.\d{4}", r"\d{4}"], "15.03.1990", false),
       (vec!["foo", "foo-bar", "bar"], "foo-bar", true),
       (vec!["cat", "category"], "category", true),
+      (vec![r"(?i:[a-z]+\B)", r"\w+(?!\d)"], "test", true),
       (
         vec!["foo(?=bar)", "foo(?=b)", "foo(?=baz)", "o", "bar"],
         "foobar",
