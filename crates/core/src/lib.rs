@@ -24,6 +24,7 @@ use regex_automata::{
   Anchored, Input, Match as AutomataMatch, MatchKind, PatternSet,
   dfa::{Automaton, dense, regex::Regex as DfaRegex},
   meta::Regex as MetaRegex,
+  util::iter::Searcher,
 };
 use std::{error, fmt, panic, sync::OnceLock};
 use unicode_segmentation::UnicodeSegmentation;
@@ -1531,25 +1532,6 @@ impl MultiRegex {
     }
   }
 
-  fn for_each_match(
-    &self,
-    haystack: &str,
-    mut callback: impl FnMut(AutomataMatch),
-  ) {
-    match self {
-      Self::Meta(re) => {
-        for m in re.find_iter(haystack) {
-          callback(m);
-        }
-      }
-      Self::Dense(re) => {
-        for m in re.find_iter(haystack) {
-          callback(m);
-        }
-      }
-    }
-  }
-
   fn any_match(
     &self,
     haystack: &str,
@@ -2283,23 +2265,41 @@ impl RegexSet {
     if let Some(ref multi) = self.fast_multi {
       let mut rejected = false;
       let mut ascii = None;
-      multi.for_each_match(haystack, |m| {
-        let pi = &self.fast_info[m.pattern().as_usize()];
-        let boundary_ok = !pi.boundaries.has_any()
-          || pi
-            .boundaries
-            .check_with_mode(haystack, m.start(), m.end(), &mode);
-        if boundary_ok && pi.verifier.check(haystack, m.start(), m.end()) {
-          all.push((pi.original_index, m.start(), m.end()));
-        } else if *ascii.get_or_insert_with(|| haystack.is_ascii()) {
-          rejected = true;
-        } else if let Some(end) =
-          self.alternate_end(m.pattern().as_usize(), haystack, m.start(), &mode)
-        {
-          all.push((pi.original_index, m.start(), end));
-          has_shadowed = true;
+      // Feed the selected end back into the iterator. Advancing by the raw
+      // span can let a now-overlapping candidate hide the next valid word.
+      let mut searcher = Searcher::new(Input::new(haystack));
+      let mut accepted = false;
+      while let Some(m) = searcher.advance(|input| {
+        let Some(raw) = multi.find(input.clone()) else {
+          return Ok(None);
+        };
+        let index = raw.pattern().as_usize();
+        let pi = &self.fast_info[index];
+        accepted =
+          check_match(haystack, raw.start(), raw.end(), pi, &mode).is_ok();
+        if !accepted {
+          if *ascii.get_or_insert_with(|| haystack.is_ascii()) {
+            rejected = true;
+          } else if let Some(end) =
+            self.alternate_end(index, haystack, raw.start(), &mode)
+          {
+            accepted = true;
+            return Ok(Some(AutomataMatch::new(
+              raw.pattern(),
+              raw.start()..end,
+            )));
+          }
         }
-      });
+        Ok(Some(raw))
+      }) {
+        if accepted {
+          all.push((
+            self.fast_info[m.pattern().as_usize()].original_index,
+            m.start(),
+            m.end(),
+          ));
+        }
+      }
       if rejected
         && let Some(regex) =
           self.ascii_edge_regex(&self.fast_edges, MatchKind::LeftmostFirst)
@@ -3027,6 +3027,21 @@ mod tests {
         assert!(set.which_match(text).is_empty(), "{text}");
         assert!(set.collect_matches(text).0.is_empty(), "{text}");
       }
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn whole_word_iteration_resumes_after_the_selected_alternative() -> Result<()>
+  {
+    let options = Options::builder().whole_words(true).build();
+    let set = RegexSet::new(vec![String::from("a|ab-b|b-c|c")], options)?;
+    for text in ["ab-b-c", "ab-b-c č"] {
+      assert_eq!(set.find_iter_packed_bytes(text)?, vec![0, 0, 4, 0, 5, 6]);
+      assert_eq!(
+        set.replace_all(text, &[String::from("x")])?,
+        text.replace("ab-b-c", "x-x")
+      );
     }
     Ok(())
   }
