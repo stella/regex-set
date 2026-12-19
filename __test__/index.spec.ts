@@ -956,6 +956,87 @@ describe("large JS-compatible lookaround fallback", () => {
     expect(rs.findIter("٣X").map((m) => m.text)).toEqual(["٣X"]);
   });
 
+  test("checks whole words against adjacent Unicode scalars and UTF-16 offsets", () => {
+    const alternatives = Array.from({ length: 140 }, (_, i) => `ZZ${i}`);
+    const pattern = `(?:ok|${alternatives.join("|")})(?!x)`;
+    const neighbors = [
+      "",
+      " ",
+      "č",
+      "𐐀",
+      "𝟠",
+      "🗂",
+      "_",
+      "7",
+      "\ud800",
+      "\udc00",
+      "\udc00\ud800",
+      "\ud800\ud800",
+    ];
+    for (const unicodeBoundaries of [true, false]) {
+      const rs = new RegexSet([pattern], {
+        wholeWords: true,
+        unicodeBoundaries,
+      });
+      expect(rs._enginePathCounts()).toEqual([0, 0, 0]);
+      const word = unicodeBoundaries ? /[\p{Alphabetic}\p{Number}_]/u : /\w/u;
+      for (const before of neighbors) {
+        for (const after of neighbors) {
+          const input = before + "ok" + after;
+          const accepted = !word.test(before) && !word.test(after);
+          expect(rs.isMatch(input)).toBe(accepted);
+          expect(rs.findIter(input)).toEqual(
+            accepted
+              ? [
+                  {
+                    pattern: 0,
+                    text: "ok",
+                    start: before.length,
+                    end: before.length + 2,
+                  },
+                ]
+              : [],
+          );
+        }
+      }
+    }
+  });
+
+  test("merges dense named native runs around a fallback without argument limits", () => {
+    const alternatives = Array.from({ length: 140 }, (_, i) => `ZZ${i}`);
+    const rs = new RegexSet([
+      { pattern: `(?:ab|${alternatives.join("|")})(?=c)`, name: "pair" },
+      { pattern: "b", name: "letter" },
+      { pattern: "c", name: "tail" },
+    ]);
+    const run = "b".repeat(150_000);
+    const matches = rs.findIter(run + "abc");
+    expect(matches).toHaveLength(run.length + 2);
+    expect(matches.at(0)).toEqual({
+      pattern: 1,
+      name: "letter",
+      text: "b",
+      start: 0,
+      end: 1,
+    });
+    expect(matches.slice(-2)).toEqual([
+      {
+        pattern: 0,
+        name: "pair",
+        text: "ab",
+        start: run.length,
+        end: run.length + 2,
+      },
+      {
+        pattern: 2,
+        name: "tail",
+        text: "c",
+        start: run.length + 2,
+        end: run.length + 3,
+      },
+    ]);
+  });
+
   test("merges JS fallback matches before native pruning", () => {
     const suffixes = Array.from({ length: 140 }, (_, i) => `ZZ${i}`);
     suffixes[73] = "b";

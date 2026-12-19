@@ -139,23 +139,32 @@ export type Match = {
 
 // -- Unpack helper ---------------------------------------
 
-function unpack(
-  packed: Uint32Array,
-  haystack: string,
-  names: (string | undefined)[] | null,
-  indexMap?: number[],
-): Match[] {
+type UnpackOptions = {
+  packed: Uint32Array;
+  haystack: string;
+  names: (string | undefined)[] | null;
+  indexMap: number[];
+  matches: Match[];
+};
+
+function unpack({
+  packed,
+  haystack,
+  names,
+  indexMap,
+  matches,
+}: UnpackOptions): void {
   const len = packed.length;
-  // eslint-disable-next-line unicorn/no-new-array
-  const matches = new Array<Match>(len / 3);
-  for (let i = 0, j = 0; i < len; i += 3, j++) {
+  const offset = matches.length;
+  matches.length = offset + len / 3;
+  for (let i = 0, j = offset; i < len; i += 3, j++) {
     const idx = packed[i];
     const s = packed[i + 1];
     const e = packed[i + 2];
     if (idx === undefined || s === undefined || e === undefined) {
       throw new Error(`Corrupt packed match data at offset ${i}`);
     }
-    const pattern = indexMap ? indexMap[idx] : idx;
+    const pattern = indexMap[idx];
     if (pattern === undefined) {
       throw new Error(`Missing native index map ${idx}`);
     }
@@ -168,7 +177,6 @@ function unpack(
     if (names && names[pattern] !== undefined) m.name = names[pattern];
     matches[j] = m;
   }
-  return matches;
 }
 
 // -- Regex flag helpers ----------------------------------
@@ -1027,7 +1035,10 @@ export class RegexSet {
 
   /** Returns `true` if any pattern matches. */
   isMatch(haystack: string): boolean {
-    if (this._inner._isMatchBuf(encoder.encode(haystack))) {
+    if (
+      this._nativeIndexMap.length > 0 &&
+      this._inner._isMatchBuf(encoder.encode(haystack))
+    ) {
       return true;
     }
     for (const fb of this._jsFallbacks) {
@@ -1038,20 +1049,41 @@ export class RegexSet {
 
   /** Find all non-overlapping matches. */
   findIter(haystack: string): Match[] {
-    if (this._jsFallbacks.length > 0) {
-      const all = this.findNativeSingles(haystack).concat(
-        this.findJsFallbacks(haystack),
-      );
-      return selectNonOverlapping(all);
+    const matches: Match[] = [];
+    if (this._nativeIndexMap.length === 0) {
+      this.appendJsFallbacks(haystack, matches);
+      // One global expression already emits non-overlapping matches in order.
+      return this._jsFallbacks.length === 1
+        ? matches
+        : selectNonOverlapping(matches);
     }
 
-    const native = unpack(
-      this._inner._findIterPackedBuf(encoder.encode(haystack)),
-      haystack,
-      this._hasNames ? this._names : null,
-      this._nativeIndexMap,
-    );
-    return native;
+    const encoded = encoder.encode(haystack);
+    const names = this._hasNames ? this._names : null;
+    if (this._jsFallbacks.length === 0) {
+      unpack({
+        matches,
+        packed: this._inner._findIterPackedBuf(encoded),
+        haystack,
+        names,
+        indexMap: this._nativeIndexMap,
+      });
+      return matches;
+    }
+
+    // Merge before pruning: a fallback can displace an earlier native match
+    // and make the next native match eligible.
+    for (const single of this._nativeSingles) {
+      unpack({
+        packed: single.inner._findIterPackedBuf(encoded),
+        haystack,
+        names,
+        indexMap: [single.pattern],
+        matches,
+      });
+    }
+    this.appendJsFallbacks(haystack, matches);
+    return selectNonOverlapping(matches);
   }
 
   /** Which pattern indices matched (not where). */
@@ -1109,8 +1141,7 @@ export class RegexSet {
     return result;
   }
 
-  private findJsFallbacks(haystack: string): Match[] {
-    const matches: Match[] = [];
+  private appendJsFallbacks(haystack: string, matches: Match[]): void {
     for (const fb of this._jsFallbacks) {
       fb.re.lastIndex = 0;
       for (;;) {
@@ -1137,23 +1168,6 @@ export class RegexSet {
         }
       }
     }
-    return matches;
-  }
-
-  private findNativeSingles(haystack: string): Match[] {
-    const encoded = encoder.encode(haystack);
-    const matches: Match[] = [];
-    for (const single of this._nativeSingles) {
-      matches.push(
-        ...unpack(
-          single.inner._findIterPackedBuf(encoded),
-          haystack,
-          this._hasNames ? this._names : null,
-          [single.pattern],
-        ),
-      );
-    }
-    return matches;
   }
 
   private findFirstJsFallback(haystack: string, fb: JsFallback): boolean {
@@ -1322,15 +1336,16 @@ function selectNonOverlapping(matches: Match[]): Match[] {
     return a.pattern - b.pattern;
   });
 
-  const selected: Match[] = [];
+  let selected = 0;
   let lastEnd = 0;
   for (const m of matches) {
     if (m.start >= lastEnd) {
-      selected.push(m);
+      matches[selected++] = m;
       lastEnd = m.end;
     }
   }
-  return selected;
+  matches.length = selected;
+  return matches;
 }
 
 function isWordBoundary(text: string, pos: number, unicode: boolean): boolean {
@@ -1341,7 +1356,9 @@ function isWordBoundary(text: string, pos: number, unicode: boolean): boolean {
 
 function previousCodePoint(text: string, pos: number): string | undefined {
   if (pos <= 0) return undefined;
-  return Array.from(text.slice(0, pos)).at(-1);
+  // Only a surrogate pair ending at pos can occupy two preceding units.
+  const paired = pos >= 2 && (text.codePointAt(pos - 2) ?? 0) > 0xffff;
+  return text.slice(pos - (paired ? 2 : 1), pos);
 }
 
 function nextCodePoint(text: string, pos: number): string | undefined {
