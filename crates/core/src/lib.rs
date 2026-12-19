@@ -24,6 +24,7 @@ use regex_automata::{
   Anchored, Input, Match as AutomataMatch, MatchKind, PatternSet,
   dfa::{Automaton, dense, regex::Regex as DfaRegex},
   meta::Regex as MetaRegex,
+  util::iter::Searcher,
 };
 use std::{error, fmt, panic, sync::OnceLock};
 use unicode_segmentation::UnicodeSegmentation;
@@ -1477,7 +1478,24 @@ fn fallback_matches(
   false
 }
 
+// The extractor bounds both expansion and literal size, preserving branch
+// order. It drops assertions and may emit prefixes, neither of which can
+// stand in for a complete match.
+fn exact_alternatives(source: &str) -> Option<regex_syntax::hir::literal::Seq> {
+  let hir = regex_syntax::parse(source).ok()?;
+  let properties = hir.properties();
+  let maximum = properties.maximum_len()?;
+  if !properties.look_set().is_empty()
+    || properties.minimum_len() == Some(maximum)
+  {
+    return None;
+  }
+  let literals = regex_syntax::hir::literal::Extractor::new().extract(&hir);
+  literals.is_exact().then_some(literals)
+}
+
 fn verified_presence(
+  retry: impl Fn(usize, usize) -> bool,
   regex: &MetaRegex,
   pi: &PatternInfo,
   haystack: &str,
@@ -1490,12 +1508,7 @@ fn verified_presence(
     };
     match check_match(haystack, m.start(), m.end(), pi, mode) {
       Ok(()) => return true,
-      Err(_)
-        if try_verifier_fallback(pi, haystack, m.start(), m.end(), mode)
-          .is_some() =>
-      {
-        return true;
-      }
+      Err(_) if retry(m.start(), m.end()) => return true,
       Err(_) => pos = next_char_pos(haystack, m.start()),
     }
   }
@@ -1516,25 +1529,6 @@ impl MultiRegex {
     match self {
       Self::Meta(re) => re.find(input),
       Self::Dense(re) => re.find(input),
-    }
-  }
-
-  fn for_each_match(
-    &self,
-    haystack: &str,
-    mut callback: impl FnMut(AutomataMatch),
-  ) {
-    match self {
-      Self::Meta(re) => {
-        for m in re.find_iter(haystack) {
-          callback(m);
-        }
-      }
-      Self::Dense(re) => {
-        for m in re.find_iter(haystack) {
-          callback(m);
-        }
-      }
     }
   }
 
@@ -1962,6 +1956,8 @@ pub struct RegexSet {
   fast_sources: Vec<String>,
   fast_presence: FastPresence,
   fast_edges: OnceLock<Option<MetaRegex>>,
+  alternate_ends:
+    OnceLock<Vec<OnceLock<Option<regex_syntax::hir::literal::Seq>>>>,
   /// Slow DFA: patterns with verifiers or \B.
   /// Uses manual loop with shadowed check.
   slow_multi: Option<MultiRegex>,
@@ -2201,6 +2197,7 @@ impl RegexSet {
       fast_sources: fast_cores,
       fast_presence: FastPresence::default(),
       fast_edges: OnceLock::new(),
+      alternate_ends: OnceLock::new(),
       slow_multi,
       slow_info,
       fallbacks,
@@ -2267,20 +2264,43 @@ impl RegexSet {
     // A rejected span can hide another valid start or end.
     if let Some(ref multi) = self.fast_multi {
       let mut rejected = false;
-      multi.for_each_match(haystack, |m| {
-        let pi = &self.fast_info[m.pattern().as_usize()];
-        let boundary_ok = !pi.boundaries.has_any()
-          || pi
-            .boundaries
-            .check_with_mode(haystack, m.start(), m.end(), &mode);
-        if boundary_ok && pi.verifier.check(haystack, m.start(), m.end()) {
-          all.push((pi.original_index, m.start(), m.end()));
-        } else {
-          rejected = true;
+      let mut ascii = None;
+      // Feed the selected end back into the iterator. Advancing by the raw
+      // span can let a now-overlapping candidate hide the next valid word.
+      let mut searcher = Searcher::new(Input::new(haystack));
+      let mut accepted = false;
+      while let Some(m) = searcher.advance(|input| {
+        let Some(raw) = multi.find(input.clone()) else {
+          return Ok(None);
+        };
+        let index = raw.pattern().as_usize();
+        let pi = &self.fast_info[index];
+        accepted =
+          check_match(haystack, raw.start(), raw.end(), pi, &mode).is_ok();
+        if !accepted {
+          if *ascii.get_or_insert_with(|| haystack.is_ascii()) {
+            rejected = true;
+          } else if let Some(end) =
+            self.alternate_end(index, haystack, raw.start(), &mode)
+          {
+            accepted = true;
+            return Ok(Some(AutomataMatch::new(
+              raw.pattern(),
+              raw.start()..end,
+            )));
+          }
         }
-      });
+        Ok(Some(raw))
+      }) {
+        if accepted {
+          all.push((
+            self.fast_info[m.pattern().as_usize()].original_index,
+            m.start(),
+            m.end(),
+          ));
+        }
+      }
       if rejected
-        && haystack.is_ascii()
         && let Some(regex) =
           self.ascii_edge_regex(&self.fast_edges, MatchKind::LeftmostFirst)
       {
@@ -2540,10 +2560,17 @@ impl RegexSet {
       && !haystack.is_ascii()
       && self.slow_info.iter().any(|pi| {
         pi.has_internal_b
-          && pi
-            .individual
-            .as_ref()
-            .is_some_and(|regex| verified_presence(regex, pi, haystack, &mode))
+          && pi.individual.as_ref().is_some_and(|regex| {
+            verified_presence(
+              |start, end| {
+                try_verifier_fallback(pi, haystack, start, end, &mode).is_some()
+              },
+              regex,
+              pi,
+              haystack,
+              &mode,
+            )
+          })
       })
     {
       return true;
@@ -2674,6 +2701,41 @@ impl RegexSet {
     self.find_iter_packed_bytes_inner(text)
   }
 
+  // On mixed-script text, retry only the rejected start. Running the
+  // Unicode-boundary automaton over the entire input disables the fast DFA.
+  fn alternate_end(
+    &self,
+    index: usize,
+    haystack: &str,
+    start: usize,
+    mode: &BoundaryMode,
+  ) -> Option<usize> {
+    let boundaries = self.fast_info[index].boundaries;
+    let leading = EdgeBoundaries {
+      trailing_b: false,
+      ..boundaries
+    };
+    if !boundaries.trailing_b
+      || !leading.check_with_mode(haystack, start, start, mode)
+    {
+      return None;
+    }
+    let checks = self
+      .alternate_ends
+      .get_or_init(|| vec![OnceLock::new(); self.fast_sources.len()]);
+    let alternatives = checks[index]
+      .get_or_init(|| exact_alternatives(&self.fast_sources[index]))
+      .as_ref()?;
+    let suffix = haystack.as_bytes().get(start..)?;
+    alternatives.literals()?.iter().find_map(|literal| {
+      let bytes = literal.as_bytes();
+      let end = start.checked_add(bytes.len())?;
+      (suffix.starts_with(bytes)
+        && boundaries.check_with_mode(haystack, start, end, mode))
+      .then_some(end)
+    })
+  }
+
   // On ASCII input the native and external boundary policies coincide.
   // Restoring the assertions lets the engine backtrack to another end at
   // the same start, without manually probing every substring.
@@ -2747,8 +2809,14 @@ impl RegexSet {
         let regex = checks[index]
           .get_or_init(|| MetaRegex::new(&self.fast_sources[index]).ok())
           .as_ref()?;
-        verified_presence(regex, pi, haystack, mode)
-          .then_some(pi.original_index)
+        verified_presence(
+          |start, _| self.alternate_end(index, haystack, start, mode).is_some(),
+          regex,
+          pi,
+          haystack,
+          mode,
+        )
+        .then_some(pi.original_index)
       })
   }
 
@@ -2768,11 +2836,17 @@ impl RegexSet {
       result.extend(self.fast_matching_indices(haystack, &mode));
     }
     for pi in &self.slow_info {
-      if pi
-        .individual
-        .as_ref()
-        .is_some_and(|regex| verified_presence(regex, pi, haystack, &mode))
-      {
+      if pi.individual.as_ref().is_some_and(|regex| {
+        verified_presence(
+          |start, end| {
+            try_verifier_fallback(pi, haystack, start, end, &mode).is_some()
+          },
+          regex,
+          pi,
+          haystack,
+          &mode,
+        )
+      }) {
         result.push(pi.original_index);
       }
     }
@@ -2931,6 +3005,76 @@ mod tests {
     let pattern = r"foo(?=\s|[.,;!?)]|$)bar";
 
     assert_eq!(strip_fallback_candidate_str(pattern), "foobar");
+  }
+
+  #[test]
+  fn whole_word_alternatives_keep_their_end_in_multilingual_text() -> Result<()>
+  {
+    for sources in [vec!["a|ab"], vec!["a|ab", "z"]] {
+      let options = Options::builder().whole_words(true).build();
+      let set = RegexSet::new(
+        sources.into_iter().map(String::from).collect(),
+        options,
+      )?;
+      for text in ["ab", "ab č", "ab 🦊", "ab\u{301}", "ab e\u{301}", "ab 中文"]
+      {
+        assert!(set.is_match(text), "{text}");
+        assert_eq!(set.which_match(text), vec![0], "{text}");
+        assert_eq!(set.find_iter_packed_bytes(text)?, vec![0, 0, 2], "{text}");
+      }
+      for text in ["abč", "éab"] {
+        assert!(!set.is_match(text), "{text}");
+        assert!(set.which_match(text).is_empty(), "{text}");
+        assert!(set.collect_matches(text).0.is_empty(), "{text}");
+      }
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn whole_word_iteration_resumes_after_the_selected_alternative() -> Result<()>
+  {
+    let options = Options::builder().whole_words(true).build();
+    let set = RegexSet::new(vec![String::from("a|ab-b|b-c|c")], options)?;
+    for text in ["ab-b-c", "ab-b-c č"] {
+      assert_eq!(set.find_iter_packed_bytes(text)?, vec![0, 0, 4, 0, 5, 6]);
+      assert_eq!(
+        set.replace_all(text, &[String::from("x")])?,
+        text.replace("ab-b-c", "x-x")
+      );
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn alternate_ends_require_bounded_complete_literals() {
+    for source in [r"a|a.{0,4000}b", "a|a.*b", "a|ab$", "a|a{2,5000}"] {
+      assert!(exact_alternatives(source).is_none(), "{source}");
+    }
+  }
+
+  #[test]
+  fn alternate_ends_respect_ascii_word_mode() -> Result<()> {
+    let options = Options::builder()
+      .whole_words(true)
+      .unicode_boundaries(false)
+      .build();
+    let set = RegexSet::new(vec![String::from("a|ab")], options)?;
+    assert!(set.is_match("abč"));
+    assert_eq!(set.which_match("abč"), vec![0]);
+    assert_eq!(set.find_iter_packed_bytes("abč")?, vec![0, 0, 2]);
+    Ok(())
+  }
+
+  #[test]
+  fn alternate_ends_preserve_external_word_checks() -> Result<()> {
+    let options = Options::builder().whole_words(true).build();
+    let set =
+      RegexSet::new(vec![String::from("a"), String::from("z")], options)?;
+    let text = "a\u{301}";
+    assert_eq!(set.which_match(text), vec![0]);
+    assert_eq!(set.collect_matches(text).0, vec![(0, 0, 1)]);
+    Ok(())
   }
 
   #[test]
