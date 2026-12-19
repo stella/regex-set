@@ -2138,7 +2138,7 @@
       "version": "2.7.0"
     },
     {
-      "bom-ref": "pkg:cargo/napi-derive-backend@8.0.0",
+      "bom-ref": "pkg:cargo/napi-derive-backend@9.0.0",
       "evidence": {
         "identity": [
           {
@@ -2159,7 +2159,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "32477ed34450779386e6aaa3b33bcf3916035b7de0fee68b73716f65a3894003"
+          "content": "d5cb00f40ad6d2064ce1c7ea998b17ca082012f2cd7b651f5f187da709516bfb"
         }
       ],
       "licenses": [
@@ -2176,12 +2176,12 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/napi-derive-backend@8.0.0",
+      "purl": "pkg:cargo/napi-derive-backend@9.0.0",
       "type": "library",
-      "version": "8.0.0"
+      "version": "9.0.0"
     },
     {
-      "bom-ref": "pkg:cargo/napi-derive@3.7.2",
+      "bom-ref": "pkg:cargo/napi-derive@3.8.0",
       "evidence": {
         "identity": [
           {
@@ -2202,7 +2202,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "d3f284288c8a2a4a66519e24dcc0cbfa1b7e0abc37bdd073185c68276f08f3d3"
+          "content": "60484ef47346bd235846174aadcafbad82c419d269c77ad61e942bd2eb743897"
         }
       ],
       "licenses": [
@@ -2219,9 +2219,9 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/napi-derive@3.7.2",
+      "purl": "pkg:cargo/napi-derive@3.8.0",
       "type": "library",
-      "version": "3.7.2"
+      "version": "3.8.0"
     },
     {
       "bom-ref": "pkg:cargo/napi-sys@3.4.1",
@@ -2267,7 +2267,7 @@
       "version": "3.4.1"
     },
     {
-      "bom-ref": "pkg:cargo/napi@3.16.3",
+      "bom-ref": "pkg:cargo/napi@3.17.0",
       "evidence": {
         "identity": [
           {
@@ -2288,7 +2288,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "3638796ff28754eaeca96cda32e0c4e2e30b83d0e53f32a4537d6a8bcf15f532"
+          "content": "6590f9ebfdb0a83d95f51418a2553ddc15351f56777059f63ef4f77f7453aa07"
         }
       ],
       "licenses": [
@@ -2305,9 +2305,9 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/napi@3.16.3",
+      "purl": "pkg:cargo/napi@3.17.0",
       "type": "library",
-      "version": "3.16.3"
+      "version": "3.17.0"
     },
     {
       "bom-ref": "pkg:cargo/nohash-hasher@0.2.0",
@@ -3306,7 +3306,7 @@
       "version": "1.0.28"
     },
     {
-      "bom-ref": "pkg:cargo/serde@1.0.228",
+      "bom-ref": "pkg:cargo/serde@1.0.230",
       "evidence": {
         "identity": [
           {
@@ -3327,7 +3327,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "9a8e94ea7f378bd32cbbd37198a4a91436180c5bb472411e48b5ec2e2124ae9e"
+          "content": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
         }
       ],
       "licenses": [
@@ -3349,12 +3349,12 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/serde@1.0.228",
+      "purl": "pkg:cargo/serde@1.0.230",
       "type": "library",
-      "version": "1.0.228"
+      "version": "1.0.230"
     },
     {
-      "bom-ref": "pkg:cargo/serde_core@1.0.228",
+      "bom-ref": "pkg:cargo/serde_core@1.0.230",
       "evidence": {
         "identity": [
           {
@@ -3375,7 +3375,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "41d385c7d4ca58e59fc732af25c3983b67ac852c1a25000afe1175de458b67ad"
+          "content": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
         }
       ],
       "licenses": [
@@ -3397,12 +3397,12 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/serde_core@1.0.228",
+      "purl": "pkg:cargo/serde_core@1.0.230",
       "type": "library",
-      "version": "1.0.228"
+      "version": "1.0.230"
     },
     {
-      "bom-ref": "pkg:cargo/serde_derive@1.0.228",
+      "bom-ref": "pkg:cargo/serde_derive@1.0.230",
       "evidence": {
         "identity": [
           {
@@ -3423,7 +3423,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "d540f220d3187173da220f885ab66608367b6574e925011a9353e4badda91d79"
+          "content": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
         }
       ],
       "licenses": [
@@ -3445,9 +3445,9 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/serde_derive@1.0.228",
+      "purl": "pkg:cargo/serde_derive@1.0.230",
       "type": "library",
-      "version": "1.0.228"
+      "version": "1.0.230"
     },
     {
       "bom-ref": "pkg:cargo/serde_json@1.0.157",
@@ -3672,54 +3672,6 @@
       "purl": "pkg:cargo/strsim@0.11.1",
       "type": "library",
       "version": "0.11.1"
-    },
-    {
-      "bom-ref": "pkg:cargo/syn@2.0.119",
-      "evidence": {
-        "identity": [
-          {
-            "concludedValue": "Cargo.lock",
-            "confidence": 0.6,
-            "field": "purl",
-            "methods": [
-              {
-                "confidence": 0.6,
-                "technique": "manifest-analysis",
-                "value": "Cargo.lock"
-              }
-            ]
-          }
-        ]
-      },
-      "group": "",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        },
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "name": "syn",
-      "properties": [
-        {
-          "name": "SrcFile",
-          "value": "Cargo.lock"
-        }
-      ],
-      "purl": "pkg:cargo/syn@2.0.119",
-      "type": "library",
-      "version": "2.0.119"
     },
     {
       "bom-ref": "pkg:cargo/syn@3.0.10",
@@ -4018,7 +3970,7 @@
       "version": "1.0.27"
     },
     {
-      "bom-ref": "pkg:cargo/unicode-segmentation@1.13.3",
+      "bom-ref": "pkg:cargo/unicode-segmentation@1.14.0",
       "evidence": {
         "identity": [
           {
@@ -4039,7 +3991,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
+          "content": "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
         }
       ],
       "licenses": [
@@ -4061,9 +4013,9 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/unicode-segmentation@1.13.3",
+      "purl": "pkg:cargo/unicode-segmentation@1.14.0",
       "type": "library",
-      "version": "1.13.3"
+      "version": "1.14.0"
     },
     {
       "bom-ref": "pkg:cargo/wait-timeout@0.2.1",
@@ -4553,7 +4505,7 @@
     {
       "dependsOn": [
         "pkg:cargo/borsh@1.8.1",
-        "pkg:cargo/serde@1.0.228"
+        "pkg:cargo/serde@1.0.230"
       ],
       "ref": "pkg:cargo/bit-vec@0.10.1"
     },
@@ -4618,7 +4570,7 @@
     },
     {
       "dependsOn": [
-        "pkg:cargo/unicode-segmentation@1.13.3"
+        "pkg:cargo/unicode-segmentation@1.14.0"
       ],
       "ref": "pkg:cargo/convert_case@0.12.0"
     },
@@ -4810,10 +4762,10 @@
         "pkg:cargo/napi-sys@3.4.1",
         "pkg:cargo/nohash-hasher@0.2.0",
         "pkg:cargo/rustc-hash@2.1.3",
-        "pkg:cargo/serde@1.0.228",
+        "pkg:cargo/serde@1.0.230",
         "pkg:cargo/serde_json@1.0.157"
       ],
-      "ref": "pkg:cargo/napi@3.16.3"
+      "ref": "pkg:cargo/napi@3.17.0"
     },
     {
       "dependsOn": [],
@@ -4822,13 +4774,13 @@
     {
       "dependsOn": [
         "pkg:cargo/convert_case@0.12.0",
-        "pkg:cargo/napi-derive-backend@8.0.0",
+        "pkg:cargo/napi-derive-backend@9.0.0",
         "pkg:cargo/proc-macro2@1.0.107",
         "pkg:cargo/quote@1.0.47",
         "pkg:cargo/syn@3.0.10",
         "pkg:cargo/unicode-ident@1.0.27"
       ],
-      "ref": "pkg:cargo/napi-derive@3.7.2"
+      "ref": "pkg:cargo/napi-derive@3.8.0"
     },
     {
       "dependsOn": [
@@ -4838,7 +4790,7 @@
         "pkg:cargo/semver@1.0.28",
         "pkg:cargo/syn@3.0.10"
       ],
-      "ref": "pkg:cargo/napi-derive-backend@8.0.0"
+      "ref": "pkg:cargo/napi-derive-backend@9.0.0"
     },
     {
       "dependsOn": [
@@ -4981,31 +4933,31 @@
     },
     {
       "dependsOn": [
-        "pkg:cargo/serde_core@1.0.228",
-        "pkg:cargo/serde_derive@1.0.228"
+        "pkg:cargo/serde_core@1.0.230",
+        "pkg:cargo/serde_derive@1.0.230"
       ],
-      "ref": "pkg:cargo/serde@1.0.228"
+      "ref": "pkg:cargo/serde@1.0.230"
     },
     {
       "dependsOn": [
-        "pkg:cargo/serde_derive@1.0.228"
+        "pkg:cargo/serde_derive@1.0.230"
       ],
-      "ref": "pkg:cargo/serde_core@1.0.228"
+      "ref": "pkg:cargo/serde_core@1.0.230"
     },
     {
       "dependsOn": [
         "pkg:cargo/proc-macro2@1.0.107",
         "pkg:cargo/quote@1.0.47",
-        "pkg:cargo/syn@2.0.119"
+        "pkg:cargo/syn@3.0.10"
       ],
-      "ref": "pkg:cargo/serde_derive@1.0.228"
+      "ref": "pkg:cargo/serde_derive@1.0.230"
     },
     {
       "dependsOn": [
         "pkg:cargo/itoa@1.0.19",
         "pkg:cargo/memchr@2.8.3",
-        "pkg:cargo/serde@1.0.228",
-        "pkg:cargo/serde_core@1.0.228",
+        "pkg:cargo/serde@1.0.230",
+        "pkg:cargo/serde_core@1.0.230",
         "pkg:cargo/zmij@1.0.23"
       ],
       "ref": "pkg:cargo/serde_json@1.0.157"
@@ -5017,8 +4969,8 @@
     {
       "dependsOn": [
         "pkg:cargo/napi-build@2.7.0",
-        "pkg:cargo/napi-derive@3.7.2",
-        "pkg:cargo/napi@3.16.3",
+        "pkg:cargo/napi-derive@3.8.0",
+        "pkg:cargo/napi@3.17.0",
         "pkg:cargo/stella-regex-set-core@1.1.0"
       ],
       "ref": "pkg:cargo/stella-regex-set@1.1.0"
@@ -5031,13 +4983,13 @@
         "pkg:cargo/regex-automata@0.4.19",
         "pkg:cargo/regex-syntax@0.8.12",
         "pkg:cargo/regex@1.13.2",
-        "pkg:cargo/unicode-segmentation@1.13.3"
+        "pkg:cargo/unicode-segmentation@1.14.0"
       ],
       "ref": "pkg:cargo/stella-regex-set-core@1.1.0"
     },
     {
       "dependsOn": [
-        "pkg:cargo/serde@1.0.228",
+        "pkg:cargo/serde@1.0.230",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/stella-regex-set-core@1.1.0"
       ],
@@ -5067,7 +5019,7 @@
     },
     {
       "dependsOn": [
-        "pkg:cargo/serde_core@1.0.228"
+        "pkg:cargo/serde_core@1.0.230"
       ],
       "ref": "pkg:cargo/toml_datetime@1.1.3+spec-1.1.0"
     },
@@ -5096,7 +5048,7 @@
     },
     {
       "dependsOn": [],
-      "ref": "pkg:cargo/unicode-segmentation@1.13.3"
+      "ref": "pkg:cargo/unicode-segmentation@1.14.0"
     },
     {
       "dependsOn": [
