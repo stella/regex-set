@@ -7,8 +7,7 @@
     "*.d.ts",
     "*.d.cts",
     "src/**/*.ts",
-    "tsdown.config.ts",
-    "tsdown.single-thread.config.ts",
+    "build-library.ts",
     "oxlint.config.ts"
   ],
   "exclude": ["node_modules", "dist", "wasm/dist", "npm"]
