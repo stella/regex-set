@@ -372,7 +372,7 @@ cargo fmt --all -- --check
 Run `bun run typecheck` to check types with `bun check --no-pretty --all --project=tsconfig.json`.
 CI runs it and checks that it rejects a seeded type error.
 Editors continue to use the TypeScript language service because Bun has no language server.
-tsdown generates declaration files with its oxc isolated-declarations generator, without a TypeScript compiler.
+Bun emits ESM bundles and declarations together for the native and WebAssembly packages.
 
 ## License
 
