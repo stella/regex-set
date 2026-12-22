@@ -40,7 +40,7 @@ jobs:
       github.event_name != 'workflow_dispatch'
       || inputs.publish_to_npm != true
       || github.ref == 'refs/heads/main'
-    uses: stella/.github/.github/workflows/npm-version-preflight.yml@1213d3f5eba28aa3c223dfc67b94fbd28b90d83b
+    uses: stella/.github/.github/workflows/npm-version-preflight.yml@a7bf18e381807d6fc6d8dc62ae5e2611294c9337
     with:
       package-files: |
         package.json
@@ -76,7 +76,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-      - run: node scripts/version-sync.mjs check
+      - run: bun scripts/version-sync.mjs check
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"
@@ -114,7 +114,7 @@ jobs:
     if: needs.preflight.outputs.already-released != 'true'
     permissions:
       contents: read
-    uses: stella/.github/.github/workflows/rust-napi-release.yml@1213d3f5eba28aa3c223dfc67b94fbd28b90d83b
+    uses: stella/.github/.github/workflows/rust-napi-release.yml@a7bf18e381807d6fc6d8dc62ae5e2611294c9337
     with:
       wasm-artifact-paths: |
         *.wasm
@@ -268,13 +268,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"
-      - run: node scripts/version-sync.mjs check
+      - run: bun scripts/version-sync.mjs check
       - name: Verify publishable core package
         run: cargo publish --dry-run --package stella-regex-set-core --locked
 
@@ -292,7 +295,7 @@ jobs:
         && needs.core-verify.result == 'success'
         && (github.event_name == 'push'
             || inputs.publish_to_npm))
-    uses: stella/.github/.github/workflows/crates-io-publish.yml@1213d3f5eba28aa3c223dfc67b94fbd28b90d83b
+    uses: stella/.github/.github/workflows/crates-io-publish.yml@a7bf18e381807d6fc6d8dc62ae5e2611294c9337
     with:
       crate-name: stella-regex-set-core
       manifest-path: crates/core/Cargo.toml
@@ -311,7 +314,7 @@ jobs:
         && needs.core-verify.result == 'success'
         && (github.event_name == 'push'
             || inputs.publish_to_npm))
-    uses: stella/.github/.github/workflows/crates-io-publish.yml@1213d3f5eba28aa3c223dfc67b94fbd28b90d83b
+    uses: stella/.github/.github/workflows/crates-io-publish.yml@a7bf18e381807d6fc6d8dc62ae5e2611294c9337
     with:
       crate-name: stella-regex-set-core
       manifest-path: crates/core/Cargo.toml
@@ -329,7 +332,7 @@ jobs:
         && needs.core.result == 'success'
         && (github.event_name == 'push'
             || inputs.publish_to_npm))
-    uses: stella/.github/.github/workflows/npm-version-finalize.yml@1213d3f5eba28aa3c223dfc67b94fbd28b90d83b
+    uses: stella/.github/.github/workflows/npm-version-finalize.yml@a7bf18e381807d6fc6d8dc62ae5e2611294c9337
     with:
       package-files: |
         package.json

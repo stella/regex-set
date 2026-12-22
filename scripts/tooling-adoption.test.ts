@@ -142,12 +142,9 @@ describe("shared tooling adoption", () => {
     const parsed = Bun.YAML.parse(workflow);
     expect(at(parsed, "jobs", "napi-ci", "with", "typecheck")).toBe(true);
     const steps = checks?.split("      - ") ?? [];
-    const toolchainStep = steps.find((step) =>
-      step.startsWith("run: bun run check:toolchain\n"),
-    );
-    expect(toolchainStep).toContain(
-      "if: needs.check-changes.outputs.toolchain-changed == 'true'",
-    );
+    // shared-policy.test.ts runs the toolchain check.
+    expect(checks).toContain("scripts/shared-policy.test.ts");
+    expect(checks).not.toContain("check:toolchain");
     for (const command of ["typecheck", "check:typecheck-parity"]) {
       const step = steps.find((candidate) =>
         candidate.startsWith(`run: bun run ${command}\n`),

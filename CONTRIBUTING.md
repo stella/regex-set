@@ -21,8 +21,7 @@ bun test            # run tests
 bun run test:props  # property tests
 bun run lint        # Bun lint and type checking
 bun run format      # bun fmt + rustfmt
-cargo clippy --all-targets --all-features -- -Dwarnings
-cargo fmt -- --check
+bunx --no-install stll-rust-policy --check --clippy
 bun run rust:hawk   # Rust visibility lints
 ```
 
@@ -34,8 +33,8 @@ bun run rust:hawk   # Rust visibility lints
   submitting.
 - Run `bun run lint && bun run format` before
   submitting.
-- Run `cargo clippy --all-targets --all-features -- -Dwarnings`
-  and `cargo fmt -- --check` before submitting.
+- Run `bunx --no-install stll-rust-policy --check --clippy`
+  before submitting.
 - Use [Conventional Commits](https://www.conventionalcommits.org/):
   `feat:`, `fix:`, `chore:`, `docs:`.
 - Squash merge is enforced; keep the PR title clean.
@@ -56,3 +55,22 @@ bun run bench:all
 Open a [GitHub issue](https://github.com/stella/regex-set/issues).
 For security vulnerabilities, see
 [SECURITY.md](./SECURITY.md).
+
+## Rust policy
+
+Edit workspace members, dependencies and package metadata in Cargo manifests.
+Put policy exceptions and their reasons in `stll-rust-policy.json`. Generation
+replaces TOML comments, so record design notes here.
+
+```sh
+bunx --no-install stll-rust-policy                  # generate
+bunx --no-install stll-rust-policy --check --clippy # check drift, format, lint
+```
+
+Commit the generated files together. CI checks for drift without rewriting them.
+Every tracked `Cargo.toml` must be covered; run `git add` on a new manifest
+before generating.
+
+`global-min-publish-age` in `.cargo/config.toml` makes Cargo skip crates.io
+versions younger than five days when resolving, unless `Cargo.lock` already pins
+them.

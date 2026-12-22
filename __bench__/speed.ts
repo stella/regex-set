@@ -246,6 +246,21 @@ reportCountAgreement(
   twain12Js.matches,
 );
 
+// Large text without a match: an anchor decides at once
+const rsNoMatch = new RegexSet(["^zyzzyva"]);
+const noMatchRust = bench(
+  "no match: ^zyzzyva",
+  () => rsNoMatch.findIter(twain).length,
+  N,
+);
+const noMatchJs = jsRegexBench(
+  "no match JS: ^zyzzyva",
+  [/^zyzzyva/g],
+  twain,
+  N,
+);
+reportCountAgreement("no match", noMatchRust.matches, noMatchJs.matches);
+
 // ─── 3. Multi-pattern (our key advantage) ────
 
 console.log(
