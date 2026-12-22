@@ -32,6 +32,6 @@ test("CI shares typecheck without duplicate local compiler runs", () => {
   expect(local).not.toContain("bun run typecheck");
   expect(local).not.toContain("bun run check:typecheck-parity");
   expect(local).toContain(
-    "bun test scripts/tooling-adoption.test.ts scripts/shared-policy.test.ts",
+    "bun test scripts/tooling-adoption.test.ts scripts/shared-policy.test.ts scripts/version-sync.test.mjs",
   );
 });
