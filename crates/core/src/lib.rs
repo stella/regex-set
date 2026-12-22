@@ -1,25 +1,3 @@
-// Low-level parser loops maintain byte-offset invariants internally; exported
-// offsets and pattern indexes are checked before crossing the JS boundary.
-#![allow(
-  clippy::arithmetic_side_effects,
-  clippy::bool_to_int_with_if,
-  clippy::collapsible_if,
-  clippy::doc_markdown,
-  clippy::indexing_slicing,
-  clippy::integer_division,
-  clippy::items_after_statements,
-  clippy::manual_map,
-  clippy::match_same_arms,
-  clippy::missing_const_for_fn,
-  clippy::option_if_let_else,
-  clippy::redundant_closure,
-  clippy::string_slice,
-  clippy::struct_excessive_bools,
-  clippy::too_many_lines,
-  clippy::trivially_copy_pass_by_ref,
-  clippy::use_self
-)]
-
 use regex_automata::{
   Anchored, Input, Match as AutomataMatch, MatchKind, PatternSet,
   dfa::{Automaton, dense, regex::Regex as DfaRegex},
@@ -65,6 +43,7 @@ const FANCY_BACKTRACK_LIMIT: usize = 1_000_000;
 const FALLBACK_ALT_CHUNK_SIZE: usize = 128;
 const FALLBACK_MIN_CONTEXT: usize = 256;
 const FALLBACK_MAX_CONTEXT: usize = 8_192;
+const PACKED_MATCH_FIELDS: usize = 3;
 const PREPARED_MAGIC: &[u8; 8] = b"st-rx01\0";
 const PREPARED_SCHEMA_VERSION: u8 = 1;
 const PREPARED_KIND_META: u8 = 0;
@@ -78,6 +57,10 @@ const PREPARED_ERROR_MISSING_ARTIFACT: &str = "Missing prepared regex artifact";
 const PREPARED_ERROR_ARTIFACT_MISMATCH: &str =
   "Prepared regex artifact mismatch";
 const PREPARED_ERROR_UNUSED_ARTIFACTS: &str = "Unused prepared regex artifacts";
+
+fn span_error() -> Error {
+  Error::from_reason("Match offsets are not a valid haystack span")
+}
 
 fn u32_overflow_error(label: &str, value: usize) -> Error {
   Error::from_reason(format!("{label} exceeds u32 range: {value}"))
@@ -133,26 +116,17 @@ fn meta_regex_can_parse(pattern: &str) -> bool {
   regex_syntax::Parser::new().parse(pattern).is_ok()
 }
 
-fn next_char_pos(haystack: &str, pos: usize) -> usize {
-  if pos >= haystack.len() {
-    return pos + 1;
+const fn next_char_pos(haystack: &str, pos: usize) -> usize {
+  let next = pos.saturating_add(1);
+  if next >= haystack.len() {
+    next
+  } else {
+    haystack.ceil_char_boundary(next)
   }
-  let mut next = pos + 1;
-  while next < haystack.len() && !haystack.is_char_boundary(next) {
-    next += 1;
-  }
-  next
 }
 
-fn prev_char_pos(haystack: &str, pos: usize) -> usize {
-  if pos == 0 {
-    return 0;
-  }
-  let mut prev = pos - 1;
-  while prev > 0 && !haystack.is_char_boundary(prev) {
-    prev -= 1;
-  }
-  prev
+const fn prev_char_pos(haystack: &str, pos: usize) -> usize {
+  haystack.floor_char_boundary(pos.saturating_sub(1))
 }
 
 /// Options for constructing a `RegexSet`.
@@ -183,26 +157,22 @@ pub struct Match {
 
 // ─── UTF-16 offset translation ────────────────
 
-fn byte_span_utf16_len(bytes: &[u8]) -> Result<u32> {
-  let mut count = 0u32;
-  let mut i = 0;
-  while i < bytes.len() {
-    let b = bytes[i];
-    let units = if b < 0xF0 { 1 } else { 2 };
-    count = count
-      .checked_add(units)
-      .ok_or_else(|| Error::from_reason("UTF-16 offset exceeds u32 range"))?;
-    if b < 0x80 {
-      i += 1;
-    } else if b < 0xE0 {
-      i += 2;
-    } else if b < 0xF0 {
-      i += 3;
-    } else {
-      i += 4;
-    }
-  }
-  Ok(count)
+/// UTF-16 length of the UTF-8 text between two match offsets.
+///
+/// Every scalar starts with exactly one non-continuation byte, and only
+/// four-byte scalars need a surrogate pair.
+fn byte_span_utf16_len(bytes: &[u8], start: usize, end: usize) -> Result<u32> {
+  let span = bytes.get(start..end).ok_or_else(span_error)?;
+  // Each character has one non-continuation byte; a four-byte character is a
+  // surrogate pair. A slice has fewer than usize::MAX / 2 bytes, so the sum
+  // cannot wrap.
+  let units = span.iter().fold(0_usize, |units, byte| {
+    units
+      .wrapping_add(usize::from((*byte & 0xC0) != 0x80))
+      .wrapping_add(usize::from(*byte >= 0xF0))
+  });
+  u32::try_from(units)
+    .map_err(|_| Error::from_reason("UTF-16 offset exceeds u32 range"))
 }
 
 // ─── Word boundary verification ─────────────
@@ -211,7 +181,7 @@ fn is_word_char_unicode(ch: char) -> bool {
   ch.is_alphanumeric() || ch == '_'
 }
 
-fn is_word_char_ascii(ch: char) -> bool {
+const fn is_word_char_ascii(ch: char) -> bool {
   ch.is_ascii_alphanumeric() || ch == '_'
 }
 
@@ -251,68 +221,66 @@ fn check_word_boundary(haystack: &str, byte_pos: usize, unicode: bool) -> bool {
 // activated when the haystack actually contains
 // these scripts.
 
-/// Fast byte scan: does the haystack contain any
-/// script that needs UAX#29 segmentation?
+/// Does the haystack contain any script that needs
+/// UAX#29 segmentation?
 fn needs_segmenter(haystack: &str) -> bool {
   // SIMD-optimized: pure ASCII never needs it.
   if haystack.is_ascii() {
     return false;
   }
-  let bytes = haystack.as_bytes();
-  let mut i = 0;
-  while i < bytes.len() {
-    let b = bytes[i];
-    if b < 0x80 {
-      i += 1;
-      continue;
+  let mut rest = haystack;
+  while let Some(wide) =
+    wide_char_offset(rest.as_bytes()).and_then(|offset| rest.get(offset..))
+  {
+    let mut chars = wide.chars();
+    if chars.next().is_some_and(char_needs_segmenter) {
+      return true;
     }
-    if b < 0xE0 {
-      i += 2;
-      continue;
-    }
-    // 3-byte UTF-8: decode the code point
-    if b < 0xF0 && i + 2 < bytes.len() {
-      let cp = ((u32::from(b) & 0x0F) << 12)
-        | ((u32::from(bytes[i + 1]) & 0x3F) << 6)
-        | (u32::from(bytes[i + 2]) & 0x3F);
-      // Thai: U+0E00–U+0E7F
-      // Lao: U+0E80–U+0EFF
-      // Myanmar: U+1000–U+109F
-      // Khmer: U+1780–U+17FF
-      // CJK Unified: U+4E00–U+9FFF
-      // CJK Ext A: U+3400–U+4DBF
-      // Hiragana: U+3040–U+309F
-      // Katakana: U+30A0–U+30FF
-      // Hangul: U+AC00–U+D7AF
-      if (0x0E00..=0x0E7F).contains(&cp)  // Thai
-        || (0x0E80..=0x0EFF).contains(&cp) // Lao
-        || (0x1000..=0x109F).contains(&cp) // Myanmar
-        || (0x1780..=0x17FF).contains(&cp) // Khmer
-        || (0x3040..=0x30FF).contains(&cp) // Kana
-        || (0x3400..=0x9FFF).contains(&cp) // CJK
-        || (0xAC00..=0xD7AF).contains(&cp)
-      // Hangul
-      {
-        return true;
-      }
-      i += 3;
-      continue;
-    }
-    // 4-byte: CJK Ext B+ (U+20000+)
-    if b >= 0xF0 && i + 3 < bytes.len() {
-      let cp = ((u32::from(b) & 0x07) << 18)
-        | ((u32::from(bytes[i + 1]) & 0x3F) << 12)
-        | ((u32::from(bytes[i + 2]) & 0x3F) << 6)
-        | (u32::from(bytes[i + 3]) & 0x3F);
-      if (0x20000..=0x2FA1F).contains(&cp) {
-        return true;
-      }
-      i += 4;
-      continue;
-    }
-    i += 1;
+    rest = chars.as_str();
   }
   false
+}
+
+/// Lead byte of the first character that takes three bytes. No shorter
+/// character needs the segmenter.
+const WIDE_LEAD: u8 = 0xE0;
+
+/// Offset of the first character of three or more bytes. Whole blocks are
+/// skipped first: this scan covers every non-ASCII haystack.
+fn wide_char_offset(bytes: &[u8]) -> Option<usize> {
+  const BLOCK: usize = 32;
+  if bytes.first().is_some_and(|byte| *byte >= WIDE_LEAD) {
+    return Some(0);
+  }
+  let skipped = bytes
+    .as_chunks::<BLOCK>()
+    .0
+    .iter()
+    .take_while(|block| {
+      block.iter().fold(0, |max, byte| (*byte).max(max)) < WIDE_LEAD
+    })
+    .count()
+    .saturating_mul(BLOCK);
+  bytes
+    .get(skipped..)?
+    .iter()
+    .position(|byte| *byte >= WIDE_LEAD)
+    .map(|offset| skipped.saturating_add(offset))
+}
+
+const fn char_needs_segmenter(ch: char) -> bool {
+  // Latin, Greek, Cyrillic and other alphabetic scripts sort below Thai.
+  ch >= '\u{0E00}'
+    && matches!(ch,
+      '\u{0E00}'..='\u{0E7F}' // Thai
+      | '\u{0E80}'..='\u{0EFF}' // Lao
+      | '\u{1000}'..='\u{109F}' // Myanmar
+      | '\u{1780}'..='\u{17FF}' // Khmer
+      | '\u{3040}'..='\u{30FF}' // Hiragana and Katakana
+      | '\u{3400}'..='\u{9FFF}' // CJK Ext A and Unified
+      | '\u{AC00}'..='\u{D7AF}' // Hangul
+      | '\u{20000}'..='\u{2FA1F}' // CJK Ext B+
+    )
 }
 
 /// Bit set for O(1) word boundary lookups.
@@ -328,34 +296,39 @@ impl BoundaryBitSet {
     }
   }
 
+  /// Word index and bit mask of a position.
+  const fn slot(pos: usize) -> (usize, u64) {
+    (pos >> 6, 1u64 << (pos & 63))
+  }
+
   fn set(&mut self, pos: usize) {
-    if pos < self.bits.len() * 64 {
-      self.bits[pos / 64] |= 1u64 << (pos % 64);
+    let (word, mask) = Self::slot(pos);
+    if let Some(bits) = self.bits.get_mut(word) {
+      *bits |= mask;
     }
   }
 
   fn contains(&self, pos: usize) -> bool {
-    pos < self.bits.len() * 64
-      && self.bits[pos / 64] & (1u64 << (pos % 64)) != 0
+    let (word, mask) = Self::slot(pos);
+    self.bits.get(word).is_some_and(|bits| bits & mask != 0)
   }
 }
 
 /// Compute UAX#29 word boundaries as a bit set.
-/// No sort needed: unicode_word_indices returns
+/// No sort needed: `unicode_word_indices` returns
 /// positions in order. O(1) lookup per position.
 fn compute_uax29_boundaries(haystack: &str) -> BoundaryBitSet {
-  use unicode_segmentation::UnicodeSegmentation;
-  let mut bs = BoundaryBitSet::new(haystack.len() + 1);
+  let mut bs = BoundaryBitSet::new(haystack.len().saturating_add(1));
   bs.set(0);
   bs.set(haystack.len());
   for (offset, word) in haystack.unicode_word_indices() {
     bs.set(offset);
-    bs.set(offset + word.len());
+    bs.set(offset.saturating_add(word.len()));
   }
   bs
 }
 
-/// Boundary checker: inline is_alphanumeric or
+/// Boundary checker: inline `is_alphanumeric` or
 /// pre-computed UAX#29 bit set.
 enum BoundaryMode {
   Inline { unicode: bool },
@@ -363,10 +336,10 @@ enum BoundaryMode {
 }
 
 impl BoundaryMode {
-  fn is_boundary(&self, pos: usize) -> bool {
+  fn is_boundary(&self, haystack: &str, pos: usize) -> bool {
     match self {
-      BoundaryMode::Segmenter { bitset } => bitset.contains(pos),
-      BoundaryMode::Inline { .. } => false,
+      Self::Segmenter { bitset } => bitset.contains(pos),
+      Self::Inline { unicode } => check_word_boundary(haystack, pos, *unicode),
     }
   }
 }
@@ -376,25 +349,19 @@ impl BoundaryMode {
 /// explosion when combined with large alternations
 /// in a multi-pattern DFA.
 fn has_internal_boundary(pattern: &str) -> bool {
-  let bytes = pattern.as_bytes();
   let mut in_class = false;
-  let mut i = 0;
-  while i < bytes.len() {
-    if bytes[i] == b'\\' && i + 1 < bytes.len() {
-      if !in_class && (bytes[i + 1] == b'b' || bytes[i + 1] == b'B') {
-        return true;
+  let mut chars = pattern.chars();
+  while let Some(ch) = chars.next() {
+    match ch {
+      '\\' => {
+        if matches!(chars.next(), Some('b' | 'B')) && !in_class {
+          return true;
+        }
       }
-      // Skip escaped char
-      i += 2;
-      continue;
+      '[' => in_class = true,
+      ']' => in_class = false,
+      _ => {}
     }
-    if bytes[i] == b'[' {
-      in_class = true;
-    }
-    if bytes[i] == b']' {
-      in_class = false;
-    }
-    i += 1;
   }
   false
 }
@@ -403,40 +370,32 @@ fn has_internal_boundary(pattern: &str) -> bool {
 /// `(?-u:\b)` / `(?-u:\B)` to prevent DFA state
 /// explosion. Skips character classes where `\b`
 /// means backspace.
-///
-/// Uses string slices (not byte→char casts) to
-/// preserve multi-byte UTF-8 characters correctly.
 fn ascii_internal_boundaries(pattern: &str) -> String {
-  let mut result = String::with_capacity(pattern.len() + 32);
-  let bytes = pattern.as_bytes();
-  let mut seg_start = 0;
+  let mut result = String::with_capacity(pattern.len().saturating_add(32));
   let mut in_class = false;
-  let mut i = 0;
-  while i < bytes.len() {
-    if bytes[i] == b'\\' && i + 1 < bytes.len() {
-      let next = bytes[i + 1];
-      if !in_class && (next == b'b' || next == b'B') {
-        result.push_str(&pattern[seg_start..i]);
-        result.push_str("(?-u:\\");
-        result.push(char::from(next)); // b/B are ASCII
-        result.push(')');
-        i += 2;
-        seg_start = i;
-        continue;
+  let mut chars = pattern.chars();
+  while let Some(ch) = chars.next() {
+    if ch == '\\' {
+      match chars.next() {
+        Some(next @ ('b' | 'B')) if !in_class => {
+          result.push_str("(?-u:\\");
+          result.push(next);
+          result.push(')');
+        }
+        escaped => {
+          result.push(ch);
+          result.extend(escaped);
+        }
       }
-      // Skip escaped pair
-      i += 2;
       continue;
     }
-    if bytes[i] == b'[' {
-      in_class = true;
+    match ch {
+      '[' => in_class = true,
+      ']' => in_class = false,
+      _ => {}
     }
-    if bytes[i] == b']' {
-      in_class = false;
-    }
-    i += 1;
+    result.push(ch);
   }
-  result.push_str(&pattern[seg_start..]);
   result
 }
 
@@ -445,15 +404,12 @@ fn ascii_internal_boundaries(pattern: &str) -> String {
 /// with `(?-u:\b)` because ASCII word boundaries
 /// don't recognise non-ASCII word characters (é, ü,
 /// etc.), causing false negatives.
-fn has_non_ascii(pattern: &str) -> bool {
+const fn has_non_ascii(pattern: &str) -> bool {
   !pattern.is_ascii()
 }
 
-fn bracket_class_is_word_like(s: &str) -> bool {
-  let Some(inner) = s.strip_prefix('[').and_then(|v| v.strip_suffix(']'))
-  else {
-    return false;
-  };
+/// Is the text between the brackets of a character class word-like?
+fn class_body_is_word_like(inner: &str) -> bool {
   !inner.starts_with('^')
     && inner
       .chars()
@@ -480,34 +436,29 @@ fn starts_with_word_like_token(s: &str) -> bool {
   {
     return true;
   }
-  if !s.starts_with('[') {
-    return false;
-  }
-  let Some(end) = s.find(']') else {
-    return false;
-  };
-  bracket_class_is_word_like(&s[..=end])
+  s.strip_prefix('[')
+    .and_then(|class| class.split_once(']'))
+    .is_some_and(|(inner, _)| class_body_is_word_like(inner))
 }
 
 fn strip_trailing_quantifier(s: &str) -> &str {
-  if s.ends_with('?') || s.ends_with('+') || s.ends_with('*') {
-    return &s[..s.len() - 1];
+  if let Some(stripped) = s.strip_suffix(['?', '+', '*']) {
+    return stripped;
   }
 
-  let Some(close) = s.strip_suffix('}') else {
-    return s;
-  };
-  let Some(open) = close.rfind('{') else {
-    return s;
-  };
-  let quantifier = &close[open + 1..];
-  if !quantifier
-    .chars()
-    .all(|ch| ch.is_ascii_digit() || ch == ',')
+  match s
+    .strip_suffix('}')
+    .and_then(|counted| counted.rsplit_once('{'))
   {
-    return s;
+    Some((repeated, quantifier))
+      if quantifier
+        .chars()
+        .all(|ch| ch.is_ascii_digit() || ch == ',') =>
+    {
+      repeated
+    }
+    _ => s,
   }
-  &close[..open]
 }
 
 fn ends_with_word_like_token(s: &str) -> bool {
@@ -531,124 +482,112 @@ fn ends_with_word_like_token(s: &str) -> bool {
   {
     return true;
   }
-  if !s.ends_with(']') {
-    return false;
-  }
-  let Some(open) = s.rfind('[') else {
-    return false;
-  };
-  bracket_class_is_word_like(&s[open..])
+  s.strip_suffix(']')
+    .and_then(|class| class.rsplit_once('['))
+    .is_some_and(|(_, inner)| class_body_is_word_like(inner))
 }
+
+const LEADING_NOT_WORD: &str = "(?<!\\w)";
+const TRAILING_NOT_WORD: &str = "(?!\\w)";
 
 /// Strip leading/trailing `\b` or `\B` from a
 /// pattern string.
 fn strip_edge_boundaries(pattern: &str) -> (String, EdgeBoundaries) {
-  let bytes = pattern.as_bytes();
-  let mut start = 0;
-  let mut end = bytes.len();
+  let mut core = pattern;
   let mut eb = EdgeBoundaries::default();
 
   // Leading \b or \B
-  if end - start >= 2
-    && bytes[start] == b'\\'
-    && (bytes[start + 1] == b'b' || bytes[start + 1] == b'B')
+  if let Some(rest) = core.strip_prefix("\\b") {
+    eb.leading.boundary = true;
+    core = rest;
+  } else if let Some(rest) = core.strip_prefix("\\B") {
+    eb.leading.non_boundary = true;
+    core = rest;
+  }
+
+  // Trailing \b or \B. Count the backslashes before it:
+  // even = boundary, odd = the backslash is itself escaped.
+  let trailing_b = core.strip_suffix("\\b");
+  if let Some(rest) = trailing_b.or_else(|| core.strip_suffix("\\B"))
+    && rest
+      .bytes()
+      .rev()
+      .take_while(|byte| *byte == b'\\')
+      .count()
+      .is_multiple_of(2)
   {
-    if bytes[start + 1] == b'b' {
-      eb.leading_b = true;
+    if trailing_b.is_some() {
+      eb.trailing.boundary = true;
     } else {
-      eb.leading_big_b = true;
+      eb.trailing.non_boundary = true;
     }
-    start += 2;
+    core = rest;
   }
 
-  // Trailing \b or \B. Count consecutive
-  // backslashes: odd = boundary, even = escaped.
-  if end - start >= 2
-    && (bytes[end - 1] == b'b' || bytes[end - 1] == b'B')
-    && bytes[end - 2] == b'\\'
+  if let Some(rest) = core.strip_prefix(LEADING_NOT_WORD)
+    && starts_with_word_like_token(rest)
   {
-    let mut num_bs = 0usize;
-    let mut k = end - 2;
-    while k > start && bytes[k - 1] == b'\\' {
-      num_bs += 1;
-      k -= 1;
+    eb.leading.boundary = true;
+    core = rest;
+  }
+
+  if let Some(rest) = core.strip_suffix(TRAILING_NOT_WORD)
+    && ends_with_word_like_token(rest)
+  {
+    eb.trailing.boundary = true;
+    core = rest;
+  }
+
+  (core.to_string(), eb)
+}
+
+/// Boundary assertions stripped from one edge of a pattern. A pattern can
+/// carry both kinds, in which case no position satisfies the edge.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+struct EdgeCheck {
+  /// `\b`
+  boundary: bool,
+  /// `\B`
+  non_boundary: bool,
+}
+
+impl EdgeCheck {
+  const fn has_any(self) -> bool {
+    self.boundary || self.non_boundary
+  }
+
+  fn accepts(self, haystack: &str, pos: usize, mode: &BoundaryMode) -> bool {
+    if !self.has_any() {
+      return true;
     }
-    if num_bs.is_multiple_of(2) {
-      if bytes[end - 1] == b'b' {
-        eb.trailing_b = true;
-      } else {
-        eb.trailing_big_b = true;
-      }
-      end -= 2;
+    if mode.is_boundary(haystack, pos) {
+      !self.non_boundary
+    } else {
+      !self.boundary
     }
   }
-
-  const LEADING_NOT_WORD: &str = "(?<!\\w)";
-  if pattern[start..end].starts_with(LEADING_NOT_WORD)
-    && starts_with_word_like_token(
-      &pattern[start + LEADING_NOT_WORD.len()..end],
-    )
-  {
-    eb.leading_b = true;
-    start += LEADING_NOT_WORD.len();
-  }
-
-  const TRAILING_NOT_WORD: &str = "(?!\\w)";
-  if pattern[start..end].ends_with(TRAILING_NOT_WORD)
-    && ends_with_word_like_token(&pattern[start..end - TRAILING_NOT_WORD.len()])
-  {
-    eb.trailing_b = true;
-    end -= TRAILING_NOT_WORD.len();
-  }
-
-  (pattern[start..end].to_string(), eb)
 }
 
 #[derive(Default, Clone, Copy)]
 struct EdgeBoundaries {
-  leading_b: bool,
-  trailing_b: bool,
-  leading_big_b: bool,
-  trailing_big_b: bool,
+  leading: EdgeCheck,
+  trailing: EdgeCheck,
 }
 
 impl EdgeBoundaries {
-  fn has_any(&self) -> bool {
-    self.leading_b
-      || self.trailing_b
-      || self.leading_big_b
-      || self.trailing_big_b
+  const fn has_any(self) -> bool {
+    self.leading.has_any() || self.trailing.has_any()
   }
 
   fn check_with_mode(
-    &self,
+    self,
     haystack: &str,
     start: usize,
     end: usize,
     mode: &BoundaryMode,
   ) -> bool {
-    let is_wb = |pos: usize| -> bool {
-      match mode {
-        BoundaryMode::Inline { unicode } => {
-          check_word_boundary(haystack, pos, *unicode)
-        }
-        BoundaryMode::Segmenter { .. } => mode.is_boundary(pos),
-      }
-    };
-
-    if self.leading_b && !is_wb(start) {
-      return false;
-    }
-    if self.trailing_b && !is_wb(end) {
-      return false;
-    }
-    if self.leading_big_b && is_wb(start) {
-      return false;
-    }
-    if self.trailing_big_b && is_wb(end) {
-      return false;
-    }
-    true
+    self.leading.accepts(haystack, start, mode)
+      && self.trailing.accepts(haystack, end, mode)
   }
 }
 
@@ -684,22 +623,21 @@ enum CharClass {
 impl CharClass {
   fn matches_char(&self, ch: char) -> bool {
     match self {
-      CharClass::Digit => ch.is_numeric(),
-      CharClass::WordChar => {
+      Self::Digit | Self::Numeric => ch.is_numeric(),
+      Self::WordChar => {
         ch.is_alphanumeric()
           || ch == '_'
           || ch == '\u{200C}'
           || ch == '\u{200D}'
       }
-      CharClass::Whitespace => ch.is_whitespace(),
-      CharClass::Alpha => ch.is_alphabetic(),
-      CharClass::Numeric => ch.is_numeric(),
-      CharClass::AsciiLowercase => ch.is_ascii_lowercase(),
-      CharClass::AsciiUppercase => ch.is_ascii_uppercase(),
-      CharClass::Lowercase => ch.is_lowercase(),
-      CharClass::Uppercase => ch.is_uppercase(),
-      CharClass::CharSet(set) => set.binary_search(&ch).is_ok(),
-      CharClass::Regex(re) => {
+      Self::Whitespace => ch.is_whitespace(),
+      Self::Alpha => ch.is_alphabetic(),
+      Self::AsciiLowercase => ch.is_ascii_lowercase(),
+      Self::AsciiUppercase => ch.is_ascii_uppercase(),
+      Self::Lowercase => ch.is_lowercase(),
+      Self::Uppercase => ch.is_uppercase(),
+      Self::CharSet(set) => set.binary_search(&ch).is_ok(),
+      Self::Regex(re) => {
         let mut buf = [0u8; 4];
         re.is_match(ch.encode_utf8(&mut buf))
       }
@@ -708,43 +646,43 @@ impl CharClass {
 
   fn from_str(s: &str) -> std::result::Result<Self, String> {
     match s {
-      "\\d" | "[0-9]" => Ok(CharClass::Digit),
-      "\\w" | "[a-zA-Z0-9_]" => Ok(CharClass::WordChar),
-      "\\s" | "[\\t\\n\\r ]" => Ok(CharClass::Whitespace),
-      "\\p{L}" | "\\p{Alphabetic}" | "\\p{Letter}" => Ok(CharClass::Alpha),
-      "\\p{N}" | "\\p{Numeric}" | "\\p{Number}" => Ok(CharClass::Numeric),
-      "[a-z]" => Ok(CharClass::AsciiLowercase),
-      "[A-Z]" => Ok(CharClass::AsciiUppercase),
-      "\\p{Ll}" | "\\p{Lowercase}" => Ok(CharClass::Lowercase),
-      "\\p{Lu}" | "\\p{Uppercase}" => Ok(CharClass::Uppercase),
+      "\\d" | "[0-9]" => Ok(Self::Digit),
+      "\\w" | "[a-zA-Z0-9_]" => Ok(Self::WordChar),
+      "\\s" | "[\\t\\n\\r ]" => Ok(Self::Whitespace),
+      "\\p{L}" | "\\p{Alphabetic}" | "\\p{Letter}" => Ok(Self::Alpha),
+      "\\p{N}" | "\\p{Numeric}" | "\\p{Number}" => Ok(Self::Numeric),
+      "[a-z]" => Ok(Self::AsciiLowercase),
+      "[A-Z]" => Ok(Self::AsciiUppercase),
+      "\\p{Ll}" | "\\p{Lowercase}" => Ok(Self::Lowercase),
+      "\\p{Lu}" | "\\p{Uppercase}" => Ok(Self::Uppercase),
       _ => {
         // Try expanding a simple bracket expression
         // into a sorted char set for O(log n) lookup
         // instead of a full regex engine call.
         if let Some(chars) = expand_bracket_expr(s) {
-          return Ok(CharClass::CharSet(chars));
+          return Ok(Self::CharSet(chars));
         }
         let re = regex::Regex::new(s).map_err(|e| format!("{e}"))?;
-        Ok(CharClass::Regex(re))
+        Ok(Self::Regex(re))
       }
     }
   }
 }
+
+/// Largest character set expanded for binary search.
+const MAX_EXPANDED_CLASS_CHARS: usize = 256;
 
 /// Try to expand a bracket expression like `[a-zA-Z]`
 /// into a sorted `Vec<char>`. Returns `None` if the
 /// expression is too complex or too large (> 256 chars).
 /// Only handles ASCII ranges and literal chars.
 fn expand_bracket_expr(s: &str) -> Option<Vec<char>> {
-  let bytes = s.as_bytes();
-  if bytes.len() < 3 || bytes[0] != b'[' || bytes[bytes.len() - 1] != b']' {
-    return None;
-  }
-  let inner = &s[1..s.len() - 1];
+  let inner = s.strip_prefix('[')?.strip_suffix(']')?;
   // Reject negated classes — [^...] must go through
   // the full regex engine for correct semantics.
   // Also reject nested brackets, escapes, non-ASCII.
-  if !inner.is_ascii()
+  if inner.is_empty()
+    || !inner.is_ascii()
     || inner.starts_with('^')
     || inner.contains('[')
     || inner.contains(']')
@@ -753,35 +691,23 @@ fn expand_bracket_expr(s: &str) -> Option<Vec<char>> {
     return None;
   }
   let mut chars: Vec<char> = Vec::new();
-  let ibytes = inner.as_bytes();
-  let mut i = 0;
-  // Note: a trailing `-` (e.g. `[a-z-]`) is handled
-  // correctly by the loop structure. When `-` is at a
-  // position where `i + 2 >= len`, the range guard
-  // fails and `-` falls through to the literal branch.
-  // This matches regex crate semantics.
-  while i < ibytes.len() {
-    if i + 2 < ibytes.len() && ibytes[i + 1] == b'-' {
-      let lo = ibytes[i];
-      let hi = ibytes[i + 2];
-      if lo > hi {
-        return None;
-      }
-      let count = usize::from(hi - lo) + 1;
-      if chars.len() + count > 256 {
-        return None;
-      }
-      for c in lo..=hi {
-        chars.push(char::from(c));
-      }
-      i += 3;
-    } else {
-      chars.push(char::from(ibytes[i]));
-      i += 1;
+  let mut rest = inner.as_bytes();
+  // Note: a trailing `-` (e.g. `[a-z-]`) has no upper
+  // bound after it, so it falls through to the literal
+  // branch. This matches regex crate semantics.
+  loop {
+    let (range, tail) = match rest {
+      [] => break,
+      [lo, b'-', hi, tail @ ..] => (*lo..=*hi, tail),
+      [literal, tail @ ..] => (*literal..=*literal, tail),
+    };
+    if range.is_empty()
+      || chars.len().saturating_add(range.len()) > MAX_EXPANDED_CLASS_CHARS
+    {
+      return None;
     }
-  }
-  if chars.is_empty() || chars.len() > 256 {
-    return None;
+    chars.extend(range.map(char::from));
+    rest = tail;
   }
   chars.sort_unstable();
   chars.dedup();
@@ -831,31 +757,24 @@ fn has_lookaround(pattern: &str) -> bool {
 }
 
 fn extract_leading_lookbehind(pattern: &str) -> Option<(String, bool, String)> {
-  let (prefix, negated) = if pattern.starts_with("(?<!") {
-    ("(?<!", true)
-  } else if pattern.starts_with("(?<=") {
-    ("(?<=", false)
-  } else {
+  let negated = pattern.starts_with("(?<!");
+  if !negated && !pattern.starts_with("(?<=") {
     return None;
-  };
-  let end = find_matching_paren(pattern, 0)?;
-  let content = pattern[prefix.len()..end].to_string();
-  let rest = pattern[end + 1..].to_string();
-  Some((content, negated, rest))
+  }
+  let (group, rest) = split_group(pattern)?;
+  let content = group
+    .strip_prefix(if negated { "(?<!" } else { "(?<=" })?
+    .strip_suffix(')')?;
+  Some((content.to_string(), negated, rest.to_string()))
 }
 
 fn extract_trailing_lookahead(pattern: &str) -> Option<(String, String, bool)> {
-  let start = find_last_lookahead_start(pattern)?;
-  let end = pattern.len() - 1;
-  let prefix = &pattern[start..start + 3];
-  if prefix != "(?!" && prefix != "(?=" {
-    return None;
-  }
-  let prefix_len = 3;
-  let negated = &pattern[start + 2..start + 3] == "!";
-  let content = pattern[start + prefix_len..end].to_string();
-  let rest = pattern[..start].to_string();
-  Some((rest, content, negated))
+  let (rest, group) = split_last_lookahead(pattern)?;
+  let negated = group.starts_with("(?!");
+  let content = group
+    .strip_prefix(if negated { "(?!" } else { "(?=" })?
+    .strip_suffix(')')?;
+  Some((rest.to_string(), content.to_string(), negated))
 }
 
 fn is_simple_char_class(content: &str) -> bool {
@@ -879,20 +798,20 @@ fn build_verifier(
   let mut pre: Option<CharCheck> = None;
   let mut post: Option<CharCheck> = None;
 
-  if let Some((content, negated, rest)) = extract_leading_lookbehind(&core) {
-    if is_simple_char_class(&content) {
-      let class = CharClass::from_str(&content)?;
-      pre = Some(CharCheck { class, negated });
-      core = rest;
-    }
+  if let Some((content, negated, rest)) = extract_leading_lookbehind(&core)
+    && is_simple_char_class(&content)
+  {
+    let class = CharClass::from_str(&content)?;
+    pre = Some(CharCheck { class, negated });
+    core = rest;
   }
 
-  if let Some((rest, content, negated)) = extract_trailing_lookahead(&core) {
-    if is_simple_char_class(&content) {
-      let class = CharClass::from_str(&content)?;
-      post = Some(CharCheck { class, negated });
-      core = rest;
-    }
+  if let Some((rest, content, negated)) = extract_trailing_lookahead(&core)
+    && is_simple_char_class(&content)
+  {
+    let class = CharClass::from_str(&content)?;
+    post = Some(CharCheck { class, negated });
+    core = rest;
   }
 
   if !has_lookaround(&core) && (pre.is_some() || post.is_some()) {
@@ -912,21 +831,14 @@ fn build_verifier(
 impl Verifier {
   fn check(&self, haystack: &str, start: usize, end: usize) -> bool {
     match self {
-      Verifier::None => true,
-      Verifier::Inline(ic) => {
-        if let Some(ref pre) = ic.pre {
-          if !pre.test_before(haystack, start) {
-            return false;
-          }
-        }
-        if let Some(ref post) = ic.post {
-          if !post.test(haystack, end) {
-            return false;
-          }
-        }
-        true
+      Self::None => true,
+      Self::Inline(ic) => {
+        ic.pre
+          .as_ref()
+          .is_none_or(|pre| pre.test_before(haystack, start))
+          && ic.post.as_ref().is_none_or(|post| post.test(haystack, end))
       }
-      Verifier::Complex(re) => {
+      Self::Complex(re) => {
         // Assertions can inspect arbitrarily distant context, including
         // the true start and end of the input.
         safe_fancy_find(re, haystack, start).is_some_and(|(s, _)| s == start)
@@ -938,298 +850,211 @@ impl Verifier {
 // ─── String helpers ───────────────────────────
 
 fn strip_lookaround_str(pattern: &str) -> String {
-  let mut result = pattern.to_string();
-  while result.starts_with("(?<=") || result.starts_with("(?<!") {
-    if let Some(end) = find_matching_paren(&result, 0) {
-      result = result[end + 1..].to_string();
-    } else {
-      break;
-    }
+  let mut core = pattern;
+  while (core.starts_with("(?<=") || core.starts_with("(?<!"))
+    && let Some((_, rest)) = split_group(core)
+  {
+    core = rest;
   }
-  loop {
-    let trimmed = result.trim_end();
-    if trimmed.ends_with(')') {
-      if let Some(start) = find_last_lookahead_start(trimmed) {
-        result = trimmed[..start].to_string();
-      } else {
-        break;
-      }
-    } else {
-      break;
-    }
+  while let Some((rest, _)) = split_last_lookahead(core.trim_end()) {
+    core = rest;
   }
-  result
+  core.to_string()
 }
 
+/// Remove `\b`, `\B` and lookaround groups, keeping everything a match consumes.
 fn strip_fallback_candidate_str(pattern: &str) -> String {
-  strip_zero_width_assertions(pattern)
-}
-
-fn strip_zero_width_assertions(pattern: &str) -> String {
-  let bytes = pattern.as_bytes();
   let mut result = String::with_capacity(pattern.len());
-  let mut seg_start = 0;
   let mut in_class = false;
-  let mut escaped = false;
-  let mut i = 0;
+  let mut rest = pattern;
 
-  while i < bytes.len() {
-    if escaped {
-      escaped = false;
-      i += 1;
+  loop {
+    if !in_class
+      && is_lookaround(rest)
+      && let Some((_, after)) = split_group(rest)
+    {
+      rest = after;
       continue;
     }
-
-    match bytes[i] {
-      b'\\' => {
-        if !in_class
-          && i + 1 < bytes.len()
-          && (bytes[i + 1] == b'b' || bytes[i + 1] == b'B')
-        {
-          result.push_str(&pattern[seg_start..i]);
-          i += 2;
-          seg_start = i;
-          continue;
-        }
-        escaped = true;
-        i += 1;
+    let mut chars = rest.chars();
+    let Some(ch) = chars.next() else {
+      break;
+    };
+    if ch == '\\' {
+      let escaped = chars.next();
+      if in_class || !matches!(escaped, Some('b' | 'B')) {
+        result.push(ch);
+        result.extend(escaped);
       }
-      b'[' if !in_class => {
-        in_class = true;
-        i += 1;
+    } else {
+      match ch {
+        '[' => in_class = true,
+        ']' => in_class = false,
+        _ => {}
       }
-      b']' if in_class => {
-        in_class = false;
-        i += 1;
-      }
-      b'(' if !in_class && is_lookaround_at(bytes, i) => {
-        if let Some(end) = find_matching_paren(pattern, i) {
-          result.push_str(&pattern[seg_start..i]);
-          i = end + 1;
-          seg_start = i;
-        } else {
-          i += 1;
-        }
-      }
-      _ => i += 1,
+      result.push(ch);
     }
+    rest = chars.as_str();
   }
 
-  result.push_str(&pattern[seg_start..]);
   result
+}
+
+/// The alternatives of one non-capturing group and the pattern around them.
+struct SplitAlternation<'a> {
+  before: &'a str,
+  alternatives: Vec<String>,
+  after: &'a str,
 }
 
 fn split_large_alternation(
   pattern: &str,
   chunk_size: usize,
 ) -> Option<Vec<String>> {
-  let bytes = pattern.as_bytes();
-  let mut best: Option<(usize, usize, Vec<String>)> = None;
+  let mut best: Option<SplitAlternation<'_>> = None;
   let mut in_class = false;
-  let mut escaped = false;
-  let mut i = 0;
+  let mut rest = pattern;
 
-  while i < bytes.len() {
-    if escaped {
-      escaped = false;
-      i += 1;
+  loop {
+    if !in_class
+      && is_negative_lookaround(rest)
+      && let Some((_, after)) = split_group(rest)
+    {
+      rest = after;
       continue;
     }
-
-    match bytes[i] {
-      b'\\' => {
-        escaped = true;
-        i += 1;
-      }
-      b'[' if !in_class => {
-        in_class = true;
-        i += 1;
-      }
-      b']' if in_class => {
-        in_class = false;
-        i += 1;
-      }
-      b'(' if !in_class && is_negative_lookaround_at(bytes, i) => {
-        if let Some(end) = find_matching_paren(pattern, i) {
-          i = end + 1;
-        } else {
-          i += 1;
-        }
-      }
-      b'('
-        if !in_class
-          && i + 2 < bytes.len()
-          && bytes[i + 1] == b'?'
-          && bytes[i + 2] == b':' =>
+    if !in_class
+      && let Some(body) = rest.strip_prefix("(?:")
+      && let Some((group, _)) = split_group(rest)
+    {
+      let inner = group.strip_prefix("(?:")?.strip_suffix(')')?;
+      let alternatives = split_top_level_alternatives(inner);
+      if alternatives.len() > chunk_size
+        && best
+          .as_ref()
+          .is_none_or(|best| alternatives.len() > best.alternatives.len())
       {
-        if let Some(end) = find_matching_paren(pattern, i) {
-          let alts = split_top_level_alternatives(&pattern[i + 3..end]);
-          if alts.len() > chunk_size
-            && best
-              .as_ref()
-              .is_none_or(|(_, _, best_alts)| alts.len() > best_alts.len())
-          {
-            best = Some((i + 3, end, alts));
-          }
-          i += 3;
-        } else {
-          i += 1;
-        }
+        let body_start = pattern.len().checked_sub(body.len())?;
+        best = Some(SplitAlternation {
+          before: pattern.get(..body_start)?,
+          alternatives,
+          after: body.get(inner.len()..)?,
+        });
       }
-      _ => i += 1,
+      rest = body;
+      continue;
     }
+    let mut chars = rest.chars();
+    match chars.next() {
+      None => break,
+      Some('\\') => _ = chars.next(),
+      Some('[') => in_class = true,
+      Some(']') => in_class = false,
+      Some(_) => {}
+    }
+    rest = chars.as_str();
   }
 
-  let (inner_start, inner_end, alts) = best?;
-  let mut chunks = Vec::new();
-  for chunk in alts.chunks(chunk_size) {
-    let mut pat = String::with_capacity(pattern.len());
-    pat.push_str(&pattern[..inner_start]);
-    pat.push_str(&chunk.join("|"));
-    pat.push_str(&pattern[inner_end..]);
-    chunks.push(pat);
-  }
-  Some(chunks)
+  let SplitAlternation {
+    before,
+    alternatives,
+    after,
+  } = best?;
+  Some(
+    alternatives
+      .chunks(chunk_size)
+      .map(|chunk| format!("{before}{}{after}", chunk.join("|")))
+      .collect(),
+  )
 }
 
 fn split_top_level_alternatives(s: &str) -> Vec<String> {
-  let bytes = s.as_bytes();
   let mut out = Vec::new();
-  let mut start = 0;
+  let mut current = String::new();
   let mut depth = 0i32;
   let mut in_class = false;
-  let mut escaped = false;
-  let mut i = 0;
+  let mut chars = s.chars();
 
-  while i < bytes.len() {
-    if escaped {
-      escaped = false;
-      i += 1;
-      continue;
-    }
-
-    match bytes[i] {
-      b'\\' => {
-        escaped = true;
+  while let Some(ch) = chars.next() {
+    match ch {
+      '\\' => {
+        current.push(ch);
+        current.extend(chars.next());
+        continue;
       }
-      b'[' if !in_class => {
-        in_class = true;
-      }
-      b']' if in_class => {
-        in_class = false;
-      }
-      b'(' if !in_class => {
-        depth += 1;
-      }
-      b')' if !in_class => {
-        depth -= 1;
-      }
-      b'|' if !in_class && depth == 0 => {
-        out.push(s[start..i].to_string());
-        start = i + 1;
+      '[' => in_class = true,
+      ']' => in_class = false,
+      '(' if !in_class => depth = depth.saturating_add(1),
+      ')' if !in_class => depth = depth.saturating_sub(1),
+      '|' if !in_class && depth == 0 => {
+        out.push(std::mem::take(&mut current));
+        continue;
       }
       _ => {}
     }
-    i += 1;
+    current.push(ch);
   }
 
-  out.push(s[start..].to_string());
+  out.push(current);
   out
 }
 
-fn is_lookaround_at(bytes: &[u8], i: usize) -> bool {
-  if i + 2 >= bytes.len() || bytes[i] != b'(' || bytes[i + 1] != b'?' {
-    return false;
-  }
-  bytes[i + 2] == b'='
-    || bytes[i + 2] == b'!'
-    || (i + 3 < bytes.len()
-      && bytes[i + 2] == b'<'
-      && (bytes[i + 3] == b'=' || bytes[i + 3] == b'!'))
+fn is_lookaround(s: &str) -> bool {
+  s.starts_with("(?=") || s.starts_with("(?<=") || is_negative_lookaround(s)
 }
 
-fn is_negative_lookaround_at(bytes: &[u8], i: usize) -> bool {
-  if i + 2 >= bytes.len() || bytes[i] != b'(' || bytes[i + 1] != b'?' {
-    return false;
-  }
-  bytes[i + 2] == b'!'
-    || (i + 3 < bytes.len() && bytes[i + 2] == b'<' && bytes[i + 3] == b'!')
+fn is_negative_lookaround(s: &str) -> bool {
+  s.starts_with("(?!") || s.starts_with("(?<!")
 }
 
-fn find_matching_paren(s: &str, start: usize) -> Option<usize> {
-  let bytes = s.as_bytes();
-  let mut depth = 0;
-  let mut i = start;
+/// Split text that starts with `(` after the matching `)`.
+fn split_group(s: &str) -> Option<(&str, &str)> {
+  let mut depth = 0i32;
   let mut escaped = false;
   let mut in_class = false;
-  while i < bytes.len() {
+  for (index, byte) in s.bytes().enumerate() {
     if escaped {
       escaped = false;
-      i += 1;
       continue;
     }
-    match bytes[i] {
+    match byte {
       b'\\' => escaped = true,
-      b'[' if !in_class => in_class = true,
-      b']' if in_class => in_class = false,
-      b'(' if !in_class => depth += 1,
+      b'[' => in_class = true,
+      b']' => in_class = false,
+      b'(' if !in_class => depth = depth.saturating_add(1),
       b')' if !in_class => {
-        depth -= 1;
+        depth = depth.saturating_sub(1);
         if depth == 0 {
-          return Some(i);
+          return s.split_at_checked(index.saturating_add(1));
         }
       }
       _ => {}
     }
-    i += 1;
   }
   None
 }
 
-fn find_last_lookahead_start(s: &str) -> Option<usize> {
-  let bytes = s.as_bytes();
-  if bytes.is_empty() || *bytes.last()? != b')' {
+/// Split off the lookahead that ends the pattern, if one does.
+fn split_last_lookahead(s: &str) -> Option<(&str, &str)> {
+  if !s.ends_with(')') {
     return None;
   }
-  let mut depth = 0;
-  let mut i = bytes.len() - 1;
-  loop {
-    match bytes[i] {
-      b')' => depth += 1,
+  let mut depth = 0i32;
+  for (index, byte) in s.bytes().enumerate().rev() {
+    match byte {
+      b')' => depth = depth.saturating_add(1),
       b'(' => {
-        depth -= 1;
+        depth = depth.saturating_sub(1);
         if depth == 0 {
-          if i + 2 < bytes.len()
-            && bytes[i + 1] == b'?'
-            && (bytes[i + 2] == b'=' || bytes[i + 2] == b'!')
-          {
-            return Some(i);
-          }
-          return None;
+          return s.split_at_checked(index).filter(|(_, group)| {
+            group.starts_with("(?=") || group.starts_with("(?!")
+          });
         }
       }
       _ => {}
     }
-    if i == 0 {
-      break;
-    }
-    i -= 1;
   }
   None
-}
-
-fn floor_char_boundary(s: &str, mut i: usize) -> usize {
-  while i > 0 && !s.is_char_boundary(i) {
-    i -= 1;
-  }
-  i
-}
-
-fn ceil_char_boundary(s: &str, mut i: usize) -> usize {
-  while i < s.len() && !s.is_char_boundary(i) {
-    i += 1;
-  }
-  i
 }
 
 const W: &str = "[a-zA-Z0-9_]";
@@ -1242,20 +1067,20 @@ fn ascii_boundary_for_fancy(s: &str) -> String {
 
 fn restore_edge_boundaries(
   pattern: &str,
-  boundaries: &EdgeBoundaries,
+  boundaries: EdgeBoundaries,
 ) -> String {
-  let mut restored = String::with_capacity(pattern.len() + 4);
-  if boundaries.leading_b {
+  let mut restored = String::with_capacity(pattern.len().saturating_add(4));
+  if boundaries.leading.boundary {
     restored.push_str("\\b");
   }
-  if boundaries.leading_big_b {
+  if boundaries.leading.non_boundary {
     restored.push_str("\\B");
   }
   restored.push_str(pattern);
-  if boundaries.trailing_b {
+  if boundaries.trailing.boundary {
     restored.push_str("\\b");
   }
-  if boundaries.trailing_big_b {
+  if boundaries.trailing.non_boundary {
     restored.push_str("\\B");
   }
   restored
@@ -1376,12 +1201,7 @@ fn try_verifier_fallback(
   mode: &BoundaryMode,
 ) -> Option<(usize, usize)> {
   // Backtracking can change the end, never the leading boundary.
-  let leading = EdgeBoundaries {
-    trailing_b: false,
-    trailing_big_b: false,
-    ..pi.boundaries
-  };
-  if !leading.check_with_mode(haystack, start, end, mode) {
+  if !pi.boundaries.leading.accepts(haystack, start, mode) {
     return None;
   }
   try_fancy_fallback(pi, haystack, start, mode)
@@ -1396,22 +1216,19 @@ fn verify_fallback_at(
   mode: &BoundaryMode,
 ) -> Option<RawMatch> {
   let ctx_start =
-    floor_char_boundary(haystack, start.saturating_sub(fb.context));
-  let ctx_end = ceil_char_boundary(
-    haystack,
-    (candidate_end + fb.context).min(haystack.len()),
-  );
-  let window = &haystack[ctx_start..ctx_end];
-  let offset = start - ctx_start;
+    haystack.floor_char_boundary(start.saturating_sub(fb.context));
+  let ctx_end =
+    haystack.ceil_char_boundary(candidate_end.saturating_add(fb.context));
+  let window = haystack.get(ctx_start..ctx_end)?;
+  let offset = start.checked_sub(ctx_start)?;
   let (ms, me) = safe_fancy_find(&fb.regex, window, offset)?;
   if ms != offset {
     return None;
   }
-  let ms = ctx_start + ms;
-  let me = ctx_start + me;
-  let passes = !fb.boundaries.has_any()
-    || fb.boundaries.check_with_mode(haystack, ms, me, mode);
-  passes.then_some((fb.original_index, ms, me))
+  let me = ctx_start.checked_add(me)?;
+  fb.boundaries
+    .check_with_mode(haystack, start, me, mode)
+    .then_some((fb.original_index, start, me))
 }
 
 // ─── Engine ───────────────────────────────────
@@ -1515,8 +1332,8 @@ fn verified_presence(
   false
 }
 
-/// A verified match: (original_pattern_index,
-/// byte_start, byte_end).
+/// A verified match: (original pattern index,
+/// byte start, byte end).
 type RawMatch = (u32, usize, usize);
 
 enum MultiRegex {
@@ -1642,7 +1459,7 @@ impl PreparedMode {
     if artifact.fingerprint != fingerprint {
       return Err(Error::from_reason(PREPARED_ERROR_ARTIFACT_MISMATCH));
     }
-    *next += 1;
+    *next = next.saturating_add(1);
     match &artifact.kind {
       PreparedMultiKind::Meta => Ok(None),
       PreparedMultiKind::Dense { forward, reverse } => {
@@ -1691,20 +1508,14 @@ fn build_prepared_multi(
     return Ok(Some(meta));
   }
 
-  let artifact = match build_serializable_dense_regex(&refs) {
-    Ok(dense) => PreparedMultiArtifact {
-      fingerprint,
-      kind: PreparedMultiKind::Dense {
-        forward: serialize_dense_dfa(dense.forward()),
-        reverse: serialize_dense_dfa(dense.reverse()),
-      },
+  let kind = build_serializable_dense_regex(&refs).map_or(
+    PreparedMultiKind::Meta,
+    |dense| PreparedMultiKind::Dense {
+      forward: serialize_dense_dfa(dense.forward()),
+      reverse: serialize_dense_dfa(dense.reverse()),
     },
-    Err(_) => PreparedMultiArtifact {
-      fingerprint,
-      kind: PreparedMultiKind::Meta,
-    },
-  };
-  prepared.push_captured(artifact);
+  );
+  prepared.push_captured(PreparedMultiArtifact { fingerprint, kind });
   Ok(Some(meta))
 }
 
@@ -1720,8 +1531,8 @@ fn build_serializable_dense_regex(patterns: &[&str]) -> Result<DfaRegex> {
 }
 
 fn serialize_dense_dfa(dfa: &dense::DFA<Vec<u32>>) -> Vec<u8> {
-  let (bytes, pad) = dfa.to_bytes_native_endian();
-  bytes[pad..].to_vec()
+  let (mut bytes, pad) = dfa.to_bytes_native_endian();
+  bytes.split_off(pad)
 }
 
 fn dense_regex_from_bytes(
@@ -1729,40 +1540,31 @@ fn dense_regex_from_bytes(
   reverse: &[u8],
   expected_pattern_count: usize,
 ) -> Result<MultiRegex> {
-  let forward_storage = aligned_dense_bytes(forward);
-  let reverse_storage = aligned_dense_bytes(reverse);
-  let forward_dfa: dense::DFA<&[u32]> =
-    dense::DFA::from_bytes(aligned_dense_payload(&forward_storage))
-      .map_err(|e| Error::from_reason(format!("Invalid prepared regex: {e}")))?
-      .0;
-  let reverse_dfa: dense::DFA<&[u32]> =
-    dense::DFA::from_bytes(aligned_dense_payload(&reverse_storage))
-      .map_err(|e| Error::from_reason(format!("Invalid prepared regex: {e}")))?
-      .0;
+  let forward_dfa = dense_dfa_from_bytes(forward)?;
+  let reverse_dfa = dense_dfa_from_bytes(reverse)?;
   if forward_dfa.pattern_len() != expected_pattern_count
     || reverse_dfa.pattern_len() != expected_pattern_count
   {
     return Err(Error::from_reason("Prepared regex artifact mismatch"));
   }
   Ok(MultiRegex::Dense(Box::new(
-    DfaRegex::builder()
-      .build_from_dfas(forward_dfa.to_owned(), reverse_dfa.to_owned()),
+    DfaRegex::builder().build_from_dfas(forward_dfa, reverse_dfa),
   )))
 }
 
-fn aligned_dense_bytes(bytes: &[u8]) -> Vec<u8> {
-  let mut storage: Vec<u8> = Vec::with_capacity(bytes.len() + 3);
-  let base = storage.as_ptr().addr();
-  let pad = (4 - (base % 4)) % 4;
+/// Copy the bytes to `u32` alignment, which the DFA decoder requires.
+fn dense_dfa_from_bytes(bytes: &[u8]) -> Result<dense::DFA<Vec<u32>>> {
+  let mut storage: Vec<u8> =
+    Vec::with_capacity(bytes.len().saturating_add(align_of::<u32>()));
+  let pad = storage.as_ptr().align_offset(align_of::<u32>());
   storage.resize(pad, 0);
   storage.extend_from_slice(bytes);
-  storage
-}
-
-fn aligned_dense_payload(storage: &[u8]) -> &[u8] {
-  let base = storage.as_ptr().addr();
-  let pad = (4 - (base % 4)) % 4;
-  &storage[pad..]
+  let payload = storage
+    .get(pad..)
+    .ok_or_else(|| Error::from_reason("Invalid prepared regex alignment"))?;
+  dense::DFA::from_bytes(payload)
+    .map(|(dfa, _)| dfa.to_owned())
+    .map_err(|e| Error::from_reason(format!("Invalid prepared regex: {e}")))
 }
 
 fn encode_prepared_artifacts(
@@ -1875,29 +1677,34 @@ fn read_exact<'a>(
   let end = pos
     .checked_add(len)
     .ok_or_else(|| Error::from_reason("Prepared regex artifact overflow"))?;
-  let value = bytes
-    .get(*pos..end)
-    .ok_or_else(|| Error::from_reason("Truncated prepared regex artifact"))?;
+  let value = bytes.get(*pos..end).ok_or_else(truncated_artifact_error)?;
   *pos = end;
   Ok(value)
 }
 
+fn truncated_artifact_error() -> Error {
+  Error::from_reason("Truncated prepared regex artifact")
+}
+
+fn read_array<const N: usize>(
+  bytes: &[u8],
+  pos: &mut usize,
+) -> Result<[u8; N]> {
+  read_exact(bytes, pos, N)?
+    .try_into()
+    .map_err(|_| truncated_artifact_error())
+}
+
 fn read_u8(bytes: &[u8], pos: &mut usize) -> Result<u8> {
-  let value = read_exact(bytes, pos, 1)?;
-  Ok(value[0])
+  read_array(bytes, pos).map(u8::from_le_bytes)
 }
 
 fn read_u32(bytes: &[u8], pos: &mut usize) -> Result<u32> {
-  let value = read_exact(bytes, pos, 4)?;
-  Ok(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
+  read_array(bytes, pos).map(u32::from_le_bytes)
 }
 
 fn read_u64(bytes: &[u8], pos: &mut usize) -> Result<u64> {
-  let value = read_exact(bytes, pos, 8)?;
-  Ok(u64::from_le_bytes([
-    value[0], value[1], value[2], value[3], value[4], value[5], value[6],
-    value[7],
-  ]))
+  read_array(bytes, pos).map(u64::from_le_bytes)
 }
 
 fn write_u32(out: &mut Vec<u8>, value: u32) {
@@ -1936,6 +1743,229 @@ fn fingerprint_byte(hash: u64, byte: u8) -> u64 {
   (hash ^ u64::from(byte)).wrapping_mul(PREPARED_FINGERPRINT_PRIME)
 }
 
+/// Patterns sorted by the engine path that searches them.
+#[derive(Default)]
+struct CompiledPatterns {
+  fast_cores: Vec<String>,
+  fast_info: Vec<PatternInfo>,
+  slow_cores: Vec<String>,
+  slow_info: Vec<PatternInfo>,
+  fallbacks: Vec<FallbackPattern>,
+}
+
+impl CompiledPatterns {
+  fn add(
+    &mut self,
+    index: u32,
+    pattern: &str,
+    options: Options,
+    prepared: &PreparedMode,
+  ) -> Result<()> {
+    let (stripped, mut eb) = strip_edge_boundaries(pattern);
+
+    if options.whole_words && options.unicode_boundaries {
+      let word_edge = EdgeCheck {
+        boundary: true,
+        non_boundary: false,
+      };
+      eb = EdgeBoundaries {
+        leading: word_edge,
+        trailing: word_edge,
+      };
+    }
+
+    let (core, verifier) = build_verifier(&stripped)
+      .map_err(|reason| pattern_error(index, &reason))?;
+
+    // Detect internal \b/\B that would cause DFA
+    // state explosion in the multi-pattern DFA.
+    // Replace with (?-u:\b) for the DFA core, and
+    // verify matches against the individual pattern
+    // (which keeps Unicode \b semantics).
+    //
+    // Skip the optimization if the pattern contains
+    // non-ASCII characters: ASCII \b doesn't recognise
+    // non-ASCII word characters, so it would miss
+    // matches at Unicode word boundaries (false
+    // negatives that verification can't recover).
+    let internal_b = has_internal_boundary(&core) && !has_non_ascii(&core);
+
+    // Any verifier, \B, or internal \b → slow
+    // path. Only Verifier::None with no special
+    // boundaries goes to fast path, because find_iter
+    // can't retry rejected positions for other patterns.
+    let needs_slow = !matches!(&verifier, Verifier::None)
+      || eb.leading.non_boundary
+      || eb.trailing.non_boundary
+      || internal_b;
+
+    let individual =
+      if can_skip_individual_fast_probe(prepared, needs_slow, &core) {
+        None
+      } else if let Ok(individual) = MetaRegex::new(&core) {
+        Some(individual)
+      } else {
+        // Core doesn't compile in MetaRegex.
+        return self.add_fallbacks(index, &stripped, eb);
+      };
+
+    if !needs_slow {
+      self.fast_cores.push(core);
+      self.fast_info.push(PatternInfo {
+        original_index: index,
+        verifier,
+        boundaries: eb,
+        // Fast path patterns never query individual or fallback state.
+        individual: None,
+        has_internal_b: false,
+        fancy_fallback: None,
+      });
+      return Ok(());
+    }
+
+    // Build fancy-regex fallback for patterns
+    // with verifiers. When the DFA finds a greedy
+    // match that the verifier rejects, fancy-regex
+    // can backtrack quantifiers to find a shorter
+    // valid match. This fixes cases where `\s*`
+    // overshoots past a valid match and the
+    // trailing lookahead fails.
+    //
+    // For Complex verifiers, the inner regex is
+    // already compiled from the same source string,
+    // so we clone it instead of recompiling.
+    let fancy_fallback = match &verifier {
+      Verifier::Complex(re) => Some(re.clone()),
+      Verifier::Inline(_) => {
+        // First convert raw \b/\B to (?-u:\b) form,
+        // then expand to lookaround for fancy_regex.
+        // Without this, ascii_boundary_for_fancy is a
+        // no-op since stripped contains raw \b, not
+        // the (?-u:\b) form it searches for.
+        let fallback_source = restore_edge_boundaries(&stripped, eb);
+        let with_ascii_b = ascii_internal_boundaries(&fallback_source);
+        let fancy_pat = ascii_boundary_for_fancy(&with_ascii_b);
+        build_fancy_regex(&fancy_pat).ok()
+      }
+      Verifier::None => None,
+    };
+
+    self.slow_cores.push(if internal_b {
+      ascii_internal_boundaries(&core)
+    } else {
+      core
+    });
+    self.slow_info.push(PatternInfo {
+      original_index: index,
+      verifier,
+      boundaries: eb,
+      individual,
+      has_internal_b: internal_b,
+      fancy_fallback,
+    });
+    Ok(())
+  }
+
+  fn add_fallbacks(
+    &mut self,
+    index: u32,
+    stripped: &str,
+    boundaries: EdgeBoundaries,
+  ) -> Result<()> {
+    let patterns = split_large_alternation(stripped, FALLBACK_ALT_CHUNK_SIZE)
+      .unwrap_or_else(|| vec![stripped.to_string()]);
+    for pattern in patterns {
+      let regex = build_fancy_regex(&ascii_boundary_for_fancy(&pattern))
+        .map_err(|reason| pattern_error(index, &reason))?;
+      let candidate =
+        MetaRegex::new(&strip_fallback_candidate_str(&pattern)).ok();
+      self.fallbacks.push(FallbackPattern {
+        original_index: index,
+        regex,
+        boundaries,
+        candidate,
+        context: pattern
+          .len()
+          .saturating_mul(2)
+          .clamp(FALLBACK_MIN_CONTEXT, FALLBACK_MAX_CONTEXT),
+      });
+    }
+    Ok(())
+  }
+}
+
+fn pattern_error(index: u32, reason: &str) -> Error {
+  Error::from_reason(format!("Failed to compile pattern {index}: {reason}"))
+}
+
+/// Look up the pattern an automaton match belongs to.
+///
+/// The automaton and the pattern list are built from the same sources, and a
+/// loaded automaton must declare the same pattern count.
+fn matched_pattern(
+  patterns: &[PatternInfo],
+  m: AutomataMatch,
+) -> Result<&PatternInfo> {
+  patterns
+    .get(m.pattern().as_usize())
+    .ok_or_else(|| Error::from_reason("Regex match names an unknown pattern"))
+}
+
+/// Collect the matches of one fancy-regex fallback pattern.
+fn collect_fallback(
+  fb: &FallbackPattern,
+  haystack: &str,
+  mode: &BoundaryMode,
+  all: &mut Vec<RawMatch>,
+) {
+  let mut pos = 0;
+  while pos <= haystack.len() {
+    let next = pos.saturating_add(1);
+    if let Some(ref candidate) = fb.candidate {
+      let input = Input::new(haystack).range(pos..);
+      let Some(m) = candidate.find(input) else {
+        break;
+      };
+      if let Some(found) =
+        verify_fallback_at(fb, haystack, m.start(), m.end(), mode)
+      {
+        all.push(found);
+        pos = next.max(found.2);
+      } else {
+        pos = next_char_pos(haystack, m.start());
+      }
+      continue;
+    }
+
+    match safe_fancy_find_result(&fb.regex, haystack, pos) {
+      Ok(Some((start, end))) => {
+        if fb.boundaries.check_with_mode(haystack, start, end, mode) {
+          all.push((fb.original_index, start, end));
+          pos = next.max(end);
+        } else {
+          pos = start.saturating_add(1);
+        }
+      }
+      Ok(None) => break,
+      Err(()) => pos = next_char_pos(haystack, pos),
+    }
+  }
+}
+
+const fn packed_capacity(matches: &[RawMatch]) -> usize {
+  matches.len().saturating_mul(PACKED_MATCH_FIELDS)
+}
+
+fn pack_byte_offsets(selected: Vec<RawMatch>) -> Result<Vec<u32>> {
+  let mut packed = Vec::with_capacity(packed_capacity(&selected));
+  for (pat, start, end) in selected {
+    packed.push(pat);
+    packed.push(usize_to_u32("Match start offset", start)?);
+    packed.push(usize_to_u32("Match end offset", end)?);
+  }
+  Ok(packed)
+}
+
 // Keep presence queries separate from leftmost span selection. An all-match
 // automaton identifies overlapping candidates in one scan, but cannot supply
 // the spans needed to check stripped word boundaries.
@@ -1947,7 +1977,7 @@ struct FastPresence {
 }
 
 pub struct RegexSet {
-  /// Fast DFA: patterns with Verifier::None
+  /// Fast DFA: patterns with `Verifier::None`
   /// and no \B boundaries.
   fast_multi: Option<MultiRegex>,
   fast_info: Vec<PatternInfo>,
@@ -2026,12 +2056,11 @@ impl RegexSet {
     options: Options,
     prepared: &mut PreparedMode,
   ) -> Result<Self> {
-    let whole_words = options.whole_words;
     let unicode_wb = options.unicode_boundaries;
     let pattern_count_usize = patterns.len();
     let pattern_count = usize_to_u32("Pattern count", pattern_count_usize)?;
 
-    let wrapped: Vec<String> = if whole_words && !unicode_wb {
+    let wrapped: Vec<String> = if options.whole_words && !unicode_wb {
       patterns
         .iter()
         .map(|p| format!("(?-u:\\b)(?:{p})(?-u:\\b)"))
@@ -2040,141 +2069,22 @@ impl RegexSet {
       patterns
     };
 
-    let mut fast_cores: Vec<String> = Vec::new();
-    let mut fast_info: Vec<PatternInfo> = Vec::new();
-    let mut slow_cores: Vec<String> = Vec::new();
-    let mut slow_info: Vec<PatternInfo> = Vec::new();
-    let mut fallbacks: Vec<FallbackPattern> = Vec::new();
-
-    for (i, p) in wrapped.iter().enumerate() {
-      let (stripped, mut eb) = strip_edge_boundaries(p);
-
-      if whole_words && unicode_wb {
-        eb.leading_b = true;
-        eb.trailing_b = true;
-        eb.leading_big_b = false;
-        eb.trailing_big_b = false;
-      }
-
-      let (core, verifier) = build_verifier(&stripped).map_err(|e| {
-        Error::from_reason(format!("Failed to compile pattern {i}: {e}"))
-      })?;
-
-      // Detect internal \b/\B that would cause DFA
-      // state explosion in the multi-pattern DFA.
-      // Replace with (?-u:\b) for the DFA core, and
-      // verify matches against the individual pattern
-      // (which keeps Unicode \b semantics).
-      //
-      // Skip the optimization if the pattern contains
-      // non-ASCII characters: ASCII \b doesn't recognise
-      // non-ASCII word characters, so it would miss
-      // matches at Unicode word boundaries (false
-      // negatives that verification can't recover).
-      let internal_b = has_internal_boundary(&core) && !has_non_ascii(&core);
-      let dfa_core = if internal_b {
-        ascii_internal_boundaries(&core)
-      } else {
-        core.clone()
-      };
-
-      // Any verifier, \B, or internal \b → slow
-      // path. Only Verifier::None with no special
-      // boundaries goes to fast path, because find_iter
-      // can't retry rejected positions for other patterns.
-      let needs_slow = !matches!(&verifier, Verifier::None)
-        || eb.leading_big_b
-        || eb.trailing_big_b
-        || internal_b;
-
-      if can_skip_individual_fast_probe(prepared, needs_slow, &core) {
-        fast_cores.push(dfa_core);
-        fast_info.push(PatternInfo {
-          original_index: usize_to_u32("Pattern index", i)?,
-          verifier,
-          boundaries: eb,
-          individual: None,
-          has_internal_b: false,
-          // Fast path patterns never query individual or fallback state.
-          fancy_fallback: None,
-        });
-      } else if let Ok(individual) = MetaRegex::new(&core) {
-        if !needs_slow {
-          fast_cores.push(dfa_core);
-          fast_info.push(PatternInfo {
-            original_index: usize_to_u32("Pattern index", i)?,
-            verifier,
-            boundaries: eb,
-            individual: None,
-            has_internal_b: false,
-            // Fast path patterns never query individual or fallback state.
-            fancy_fallback: None,
-          });
-          continue;
-        }
-
-        // Build fancy-regex fallback for patterns
-        // with verifiers. When the DFA finds a greedy
-        // match that the verifier rejects, fancy-regex
-        // can backtrack quantifiers to find a shorter
-        // valid match. This fixes cases where `\s*`
-        // overshoots past a valid match and the
-        // trailing lookahead fails.
-        //
-        // For Complex verifiers, the inner regex is
-        // already compiled from the same source string,
-        // so we clone it instead of recompiling.
-        let fancy_fallback = match &verifier {
-          Verifier::Complex(re) => Some(re.clone()),
-          Verifier::Inline(_) => {
-            // First convert raw \b/\B to (?-u:\b) form,
-            // then expand to lookaround for fancy_regex.
-            // Without this, ascii_boundary_for_fancy is a
-            // no-op since stripped contains raw \b, not
-            // the (?-u:\b) form it searches for.
-            let fallback_source = restore_edge_boundaries(&stripped, &eb);
-            let with_ascii_b = ascii_internal_boundaries(&fallback_source);
-            let fancy_pat = ascii_boundary_for_fancy(&with_ascii_b);
-            build_fancy_regex(&fancy_pat).ok()
-          }
-          Verifier::None => None,
-        };
-
-        slow_cores.push(dfa_core);
-        slow_info.push(PatternInfo {
-          original_index: usize_to_u32("Pattern index", i)?,
-          verifier,
-          boundaries: eb,
-          individual: Some(individual),
-          has_internal_b: internal_b,
-          fancy_fallback,
-        });
-      } else {
-        // Core doesn't compile in MetaRegex.
-        let fallback_patterns =
-          split_large_alternation(&stripped, FALLBACK_ALT_CHUNK_SIZE)
-            .unwrap_or_else(|| vec![stripped.clone()]);
-        for fallback_pattern in fallback_patterns {
-          let fancy_pat = ascii_boundary_for_fancy(&fallback_pattern);
-          let re = build_fancy_regex(&fancy_pat).map_err(|e| {
-            Error::from_reason(format!("Failed to compile pattern {i}: {e}"))
-          })?;
-          let candidate =
-            MetaRegex::new(&strip_fallback_candidate_str(&fallback_pattern))
-              .ok();
-          fallbacks.push(FallbackPattern {
-            original_index: usize_to_u32("Pattern index", i)?,
-            regex: re,
-            boundaries: eb,
-            candidate,
-            context: fallback_pattern
-              .len()
-              .saturating_mul(2)
-              .clamp(FALLBACK_MIN_CONTEXT, FALLBACK_MAX_CONTEXT),
-          });
-        }
-      }
+    let mut compiled = CompiledPatterns::default();
+    for (index, pattern) in wrapped.iter().enumerate() {
+      compiled.add(
+        usize_to_u32("Pattern index", index)?,
+        pattern,
+        options,
+        prepared,
+      )?;
     }
+    let CompiledPatterns {
+      fast_cores,
+      fast_info,
+      slow_cores,
+      slow_info,
+      fallbacks,
+    } = compiled;
 
     let fast_multi = build_prepared_multi(&fast_cores, prepared)?;
     let slow_multi = build_prepared_multi(&slow_cores, prepared)?;
@@ -2184,10 +2094,8 @@ impl RegexSet {
     let slow_boundaries_can_differ = slow_info.first().is_some_and(|first| {
       slow_info.len() > 1
         && slow_info.iter().any(|pi| {
-          pi.boundaries.trailing_b
-            || pi.boundaries.trailing_big_b
-            || pi.boundaries.leading_b != first.boundaries.leading_b
-            || pi.boundaries.leading_big_b != first.boundaries.leading_big_b
+          pi.boundaries.trailing.has_any()
+            || pi.boundaries.leading != first.boundaries.leading
         })
     });
 
@@ -2207,6 +2115,7 @@ impl RegexSet {
       unicode_wb,
     })
   }
+
   #[must_use]
   pub const fn pattern_count(&self) -> u32 {
     self.pattern_count
@@ -2251,203 +2160,162 @@ impl RegexSet {
     }
   }
 
-  /// Collect all verified matches. Returns
-  /// (matches, needs_sort). When only the fast DFA
-  /// produced matches, they're already in order —
-  /// skip the sort.
-  fn collect_matches(&self, haystack: &str) -> (Vec<RawMatch>, bool) {
-    let mut all: Vec<RawMatch> = Vec::new();
-    let mut has_shadowed = false;
+  /// Collect all verified matches, in order and without overlaps.
+  fn collect_matches(&self, haystack: &str) -> Result<Vec<RawMatch>> {
     let mode = self.boundary_mode(haystack);
-
-    // Fast DFA: single-pass find_iter.
-    // A rejected span can hide another valid start or end.
-    if let Some(ref multi) = self.fast_multi {
-      let mut rejected = false;
-      let mut ascii = None;
-      // Feed the selected end back into the iterator. Advancing by the raw
-      // span can let a now-overlapping candidate hide the next valid word.
-      let mut searcher = Searcher::new(Input::new(haystack));
-      let mut accepted = false;
-      while let Some(m) = searcher.advance(|input| {
-        let Some(raw) = multi.find(input.clone()) else {
-          return Ok(None);
-        };
-        let index = raw.pattern().as_usize();
-        let pi = &self.fast_info[index];
-        accepted =
-          check_match(haystack, raw.start(), raw.end(), pi, &mode).is_ok();
-        if !accepted {
-          if *ascii.get_or_insert_with(|| haystack.is_ascii()) {
-            rejected = true;
-          } else if let Some(end) =
-            self.alternate_end(index, haystack, raw.start(), &mode)
-          {
-            accepted = true;
-            return Ok(Some(AutomataMatch::new(
-              raw.pattern(),
-              raw.start()..end,
-            )));
-          }
-        }
-        Ok(Some(raw))
-      }) {
-        if accepted {
-          all.push((
-            self.fast_info[m.pattern().as_usize()].original_index,
-            m.start(),
-            m.end(),
-          ));
-        }
-      }
-      if rejected
-        && let Some(regex) =
-          self.ascii_edge_regex(&self.fast_edges, MatchKind::LeftmostFirst)
-      {
-        all.clear();
-        all.extend(regex.find_iter(haystack).map(|m| {
-          (
-            self.fast_info[m.pattern().as_usize()].original_index,
-            m.start(),
-            m.end(),
-          )
-        }));
-      }
-    }
-
-    // Slow DFA: manual loop with shadowed check.
-    if let Some(ref multi) = self.slow_multi {
-      let mut pos = 0;
-      while pos <= haystack.len() {
-        let input = Input::new(haystack).range(pos..);
-        match multi.find(input) {
-          Some(m) => {
-            let dfa_idx = m.pattern().as_usize();
-            let pi = &self.slow_info[dfa_idx];
-            match check_match(haystack, m.start(), m.end(), pi, &mode) {
-              Ok(()) => {
-                all.push((pi.original_index, m.start(), m.end()));
-                pos = m.end().max(pos + 1);
-              }
-              Err(ref rej) => {
-                let fancy_match = try_verifier_fallback(
-                  pi,
-                  haystack,
-                  m.start(),
-                  m.end(),
-                  &mode,
-                );
-
-                if let Some((fs, fe)) = fancy_match {
-                  all.push((pi.original_index, fs, fe));
-                  // Also check shadowed patterns:
-                  // other patterns may have a valid
-                  // match at the same start position.
-                  let alt_end = if self.needs_shadowed_check(rej) {
-                    if let Some(alt) = self.find_shadowed_slow(
-                      haystack,
-                      m.start(),
-                      dfa_idx,
-                      &mode,
-                    ) {
-                      let end = alt.2;
-                      all.push(alt);
-                      has_shadowed = true;
-                      end
-                    } else {
-                      0
-                    }
-                  } else {
-                    0
-                  };
-                  pos = fe.max(alt_end).max(pos + 1);
-                } else if self.needs_shadowed_check(rej) {
-                  if let Some(alt) =
-                    self.find_shadowed_slow(haystack, m.start(), dfa_idx, &mode)
-                  {
-                    all.push(alt);
-                    has_shadowed = true;
-                    pos = alt.2.max(pos + 1);
-                  } else {
-                    pos = m.start() + 1;
-                  }
-                } else {
-                  pos = m.start() + 1;
-                }
-              }
-            }
-          }
-          None => break,
-        }
-      }
-    }
-
-    // Fallback patterns (fancy-regex).
+    let mut all: Vec<RawMatch> = Vec::new();
+    self.collect_fast(haystack, &mode, &mut all)?;
+    let has_shadowed = self.collect_slow(haystack, &mode, &mut all)?;
     for fb in &self.fallbacks {
-      let mut pos = 0;
-      while pos <= haystack.len() {
-        if let Some(ref candidate) = fb.candidate {
-          let input = Input::new(haystack).range(pos..);
-          let Some(m) = candidate.find(input) else {
-            break;
-          };
-          if let Some(found) =
-            verify_fallback_at(fb, haystack, m.start(), m.end(), &mode)
-          {
-            let end = found.2;
-            all.push(found);
-            pos = end.max(pos + 1);
-          } else {
-            pos = next_char_pos(haystack, m.start());
-          }
-          continue;
-        }
-
-        match safe_fancy_find_result(&fb.regex, haystack, pos) {
-          Ok(Some((ms, me))) => {
-            let passes = !fb.boundaries.has_any()
-              || fb.boundaries.check_with_mode(haystack, ms, me, &mode);
-            if passes {
-              all.push((fb.original_index, ms, me));
-              pos = me.max(pos + 1);
-            } else {
-              pos = ms + 1;
-            }
-          }
-          Ok(None) => break,
-          Err(()) => pos = next_char_pos(haystack, pos),
-        }
-      }
+      collect_fallback(fb, haystack, &mode, &mut all);
     }
 
-    // Sort only needed when multiple sources
-    // contributed matches. Fast DFA find_iter
-    // already returns matches in position order.
-    // Sort when multiple sources contributed.
-    // Sort needed when matches come from multiple
-    // sources (interleaved positions) or multiple
-    // literal patterns (each scanned independently).
-    let sources = u8::from(self.fast_multi.is_some())
-      + u8::from(self.slow_multi.is_some())
-      + u8::try_from(self.fallbacks.len().min(2)).unwrap_or(2);
-    let needs_sort = (sources > 1 || has_shadowed) && all.len() > 1;
-    (all, needs_sort)
+    // Each automaton and each fallback pattern reports its own matches in
+    // position order. Sort only when several of them, or shadowed
+    // alternatives, contributed.
+    let single_source = matches!(
+      (
+        &self.fast_multi,
+        &self.slow_multi,
+        self.fallbacks.as_slice()
+      ),
+      (_, None, []) | (None, _, []) | (None, None, [_])
+    );
+    if (!single_source || has_shadowed) && all.len() > 1 {
+      return Ok(Self::select_non_overlapping(all));
+    }
+    Ok(all)
+  }
+
+  /// Fast DFA: single pass.
+  fn collect_fast(
+    &self,
+    haystack: &str,
+    mode: &BoundaryMode,
+    all: &mut Vec<RawMatch>,
+  ) -> Result<()> {
+    let Some(multi) = &self.fast_multi else {
+      return Ok(());
+    };
+    // A rejected span can hide another valid start or end.
+    let mut rejected = false;
+    let mut ascii = None;
+    // Feed the selected end back into the iterator. Advancing by the raw
+    // span can let a now-overlapping candidate hide the next valid word.
+    let mut searcher = Searcher::new(Input::new(haystack));
+    let mut accepted = Ok(None);
+    while let Some(m) = searcher.advance(|input| {
+      let Some(raw) = multi.find(input.clone()) else {
+        return Ok(None);
+      };
+      let pi = match matched_pattern(&self.fast_info, raw) {
+        Ok(pi) => pi,
+        Err(error) => {
+          accepted = Err(error);
+          return Ok(Some(raw));
+        }
+      };
+      if check_match(haystack, raw.start(), raw.end(), pi, mode).is_ok() {
+        accepted = Ok(Some(pi.original_index));
+        return Ok(Some(raw));
+      }
+      accepted = Ok(None);
+      if *ascii.get_or_insert_with(|| haystack.is_ascii()) {
+        rejected = true;
+      } else if let Some(end) = self.alternate_end(
+        raw.pattern().as_usize(),
+        haystack,
+        raw.start(),
+        mode,
+      ) {
+        accepted = Ok(Some(pi.original_index));
+        return Ok(Some(AutomataMatch::new(raw.pattern(), raw.start()..end)));
+      }
+      Ok(Some(raw))
+    }) {
+      if let Some(original_index) = std::mem::replace(&mut accepted, Ok(None))?
+      {
+        all.push((original_index, m.start(), m.end()));
+      }
+    }
+    if rejected
+      && let Some(regex) =
+        self.ascii_edge_regex(&self.fast_edges, MatchKind::LeftmostFirst)
+    {
+      all.clear();
+      for m in regex.find_iter(haystack) {
+        let pi = matched_pattern(&self.fast_info, m)?;
+        all.push((pi.original_index, m.start(), m.end()));
+      }
+    }
+    Ok(())
+  }
+
+  /// Slow DFA: manual loop with shadowed check. Returns whether a shadowed
+  /// pattern contributed a match.
+  fn collect_slow(
+    &self,
+    haystack: &str,
+    mode: &BoundaryMode,
+    all: &mut Vec<RawMatch>,
+  ) -> Result<bool> {
+    let Some(multi) = &self.slow_multi else {
+      return Ok(false);
+    };
+    let mut has_shadowed = false;
+    let mut pos = 0;
+    while pos <= haystack.len() {
+      let Some(m) = multi.find(Input::new(haystack).range(pos..)) else {
+        break;
+      };
+      let pi = matched_pattern(&self.slow_info, m)?;
+      let next = pos.saturating_add(1);
+      let Err(rejection) = check_match(haystack, m.start(), m.end(), pi, mode)
+      else {
+        all.push((pi.original_index, m.start(), m.end()));
+        pos = m.end().max(next);
+        continue;
+      };
+      let backtracked =
+        try_verifier_fallback(pi, haystack, m.start(), m.end(), mode)
+          .map(|(start, end)| (pi.original_index, start, end));
+      // Other patterns may have a valid match at the same start position.
+      let shadowed = if self.needs_shadowed_check(&rejection) {
+        self.find_shadowed_slow(
+          haystack,
+          m.start(),
+          m.pattern().as_usize(),
+          mode,
+        )
+      } else {
+        None
+      };
+      has_shadowed |= shadowed.is_some();
+      pos = backtracked
+        .iter()
+        .chain(&shadowed)
+        .map(|(_, _, end)| next.max(*end))
+        .max()
+        .unwrap_or_else(|| m.start().saturating_add(1));
+      all.extend(backtracked);
+      all.extend(shadowed);
+    }
+    Ok(has_shadowed)
   }
 
   /// Sort matches and select non-overlapping.
-  fn select_non_overlapping(all: &mut [RawMatch]) -> Vec<RawMatch> {
-    all.sort_by(|a, b| {
-      a.1.cmp(&b.1).then_with(|| (b.2 - b.1).cmp(&(a.2 - a.1)))
-    });
-    let mut selected: Vec<RawMatch> = Vec::new();
+  fn select_non_overlapping(mut all: Vec<RawMatch>) -> Vec<RawMatch> {
+    // Leftmost first, then longest.
+    all.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.cmp(&a.2)));
     let mut last_end: usize = 0;
-    for &(pat, start, end) in all.iter() {
-      if start >= last_end {
-        selected.push((pat, start, end));
+    all.retain(|&(_, start, end)| {
+      let selected = start >= last_end;
+      if selected {
         last_end = end;
       }
-    }
-    selected
+      selected
+    });
+    all
   }
 
   fn find_shadowed_slow(
@@ -2465,26 +2333,22 @@ impl RegexSet {
         continue;
       };
       let input = Input::new(haystack).range(at..).anchored(Anchored::Yes);
-      if let Some(m) = individual.find(input) {
-        if m.start() != at {
-          continue;
-        }
-        match check_match(haystack, m.start(), m.end(), pi, mode) {
-          Ok(()) => return Some((pi.original_index, m.start(), m.end())),
-          Err(_) => {
-            if let Some((start, end)) =
-              try_verifier_fallback(pi, haystack, m.start(), m.end(), mode)
-            {
-              return Some((pi.original_index, start, end));
-            }
-          }
-        }
+      let Some(m) = individual.find(input).filter(|m| m.start() == at) else {
+        continue;
+      };
+      if check_match(haystack, m.start(), m.end(), pi, mode).is_ok() {
+        return Some((pi.original_index, m.start(), m.end()));
+      }
+      if let Some((start, end)) =
+        try_verifier_fallback(pi, haystack, m.start(), m.end(), mode)
+      {
+        return Some((pi.original_index, start, end));
       }
     }
     None
   }
 
-  fn needs_shadowed_check(&self, rejection: &Rejection) -> bool {
+  const fn needs_shadowed_check(&self, rejection: &Rejection) -> bool {
     match rejection {
       Rejection::Verifier => true,
       Rejection::Boundary => self.slow_boundaries_can_differ,
@@ -2501,9 +2365,9 @@ impl RegexSet {
     if let Some(ref multi) = self.fast_multi {
       let mut rejected = false;
       let found = multi.any_match(haystack, |m| {
-        let pi = &self.fast_info[m.pattern().as_usize()];
-        let valid =
-          check_match(haystack, m.start(), m.end(), pi, &mode).is_ok();
+        let valid = matched_pattern(&self.fast_info, m).is_ok_and(|pi| {
+          check_match(haystack, m.start(), m.end(), pi, &mode).is_ok()
+        });
         rejected |= !valid;
         valid
       });
@@ -2515,43 +2379,10 @@ impl RegexSet {
       }
     }
 
-    // Slow DFA
-    if let Some(ref multi) = self.slow_multi {
-      let mut pos = 0;
-      while pos <= haystack.len() {
-        let input = Input::new(haystack).range(pos..);
-        match multi.find(input) {
-          Some(m) => {
-            let dfa_idx = m.pattern().as_usize();
-            let pi = &self.slow_info[dfa_idx];
-            match check_match(haystack, m.start(), m.end(), pi, &mode) {
-              Ok(()) => return true,
-              Err(ref rej) => {
-                if try_verifier_fallback(
-                  pi,
-                  haystack,
-                  m.start(),
-                  m.end(),
-                  &mode,
-                )
-                .is_some()
-                {
-                  return true;
-                }
-                if self.needs_shadowed_check(rej)
-                  && self
-                    .find_shadowed_slow(haystack, m.start(), dfa_idx, &mode)
-                    .is_some()
-                {
-                  return true;
-                }
-              }
-            }
-            pos = m.start() + 1;
-          }
-          None => break,
-        }
-      }
+    if let Some(ref multi) = self.slow_multi
+      && self.slow_presence(multi, haystack, &mode)
+    {
+      return true;
     }
 
     // An ASCII internal boundary in the aggregate can miss candidates
@@ -2581,51 +2412,72 @@ impl RegexSet {
       .any(|fb| fallback_matches(fb, haystack, &mode))
   }
 
-  fn find_iter_packed_inner(&self, haystack: &str) -> Result<Vec<u32>> {
-    let (mut all, needs_sort) = self.collect_matches(haystack);
-
-    if all.is_empty() {
-      return Ok(Vec::new());
-    }
-
-    let selected = if needs_sort {
-      Self::select_non_overlapping(&mut all)
-    } else {
-      all
-    };
-
-    // Pack with UTF-16 offsets.
-    if haystack.is_ascii() {
-      let mut packed = Vec::with_capacity(selected.len() * 3);
-      for (pat, start, end) in selected {
-        packed.push(pat);
-        packed.push(usize_to_u32("Match start offset", start)?);
-        packed.push(usize_to_u32("Match end offset", end)?);
+  fn slow_presence(
+    &self,
+    multi: &MultiRegex,
+    haystack: &str,
+    mode: &BoundaryMode,
+  ) -> bool {
+    let mut pos = 0;
+    while pos <= haystack.len() {
+      let Some(m) = multi.find(Input::new(haystack).range(pos..)) else {
+        break;
+      };
+      if let Ok(pi) = matched_pattern(&self.slow_info, m) {
+        let Err(rejection) =
+          check_match(haystack, m.start(), m.end(), pi, mode)
+        else {
+          return true;
+        };
+        if try_verifier_fallback(pi, haystack, m.start(), m.end(), mode)
+          .is_some()
+          || (self.needs_shadowed_check(&rejection)
+            && self
+              .find_shadowed_slow(
+                haystack,
+                m.start(),
+                m.pattern().as_usize(),
+                mode,
+              )
+              .is_some())
+        {
+          return true;
+        }
       }
-      return Ok(packed);
+      pos = m.start().saturating_add(1);
+    }
+    false
+  }
+
+  fn find_iter_packed_inner(&self, haystack: &str) -> Result<Vec<u32>> {
+    let selected = self.collect_matches(haystack)?;
+    let Some((_, _, last_end)) = selected.last() else {
+      return Ok(Vec::new());
+    };
+    let bytes = haystack.as_bytes();
+    // UTF-8 byte and UTF-16 code-unit offsets coincide up to the first
+    // non-ASCII character. Text after the last match has no effect.
+    if bytes.get(..*last_end).is_some_and(<[u8]>::is_ascii) {
+      return pack_byte_offsets(selected);
     }
 
-    let bytes = haystack.as_bytes();
-    let mut packed = Vec::with_capacity(selected.len() * 3);
+    let mut packed = Vec::with_capacity(packed_capacity(&selected));
     let mut last_byte: usize = 0;
     let mut last_utf16: u32 = 0;
 
     for (pat, start, end) in selected {
-      last_utf16 = last_utf16
-        .checked_add(byte_span_utf16_len(&bytes[last_byte..start])?)
+      let utf16_start = last_utf16
+        .checked_add(byte_span_utf16_len(bytes, last_byte, start)?)
         .ok_or_else(|| {
           Error::from_reason("UTF-16 start offset exceeds u32 range")
         })?;
-      let utf16_start = last_utf16;
-      last_byte = start;
-
-      last_utf16 = last_utf16
-        .checked_add(byte_span_utf16_len(&bytes[last_byte..end])?)
+      let utf16_end = utf16_start
+        .checked_add(byte_span_utf16_len(bytes, start, end)?)
         .ok_or_else(|| {
           Error::from_reason("UTF-16 end offset exceeds u32 range")
         })?;
-      let utf16_end = last_utf16;
       last_byte = end;
+      last_utf16 = utf16_end;
 
       packed.push(pat);
       packed.push(utf16_start);
@@ -2634,31 +2486,12 @@ impl RegexSet {
     Ok(packed)
   }
 
-  /// Byte-offset counterpart of [`find_iter_packed_inner`].
+  /// Byte-offset counterpart of [`Self::find_iter_packed_inner`].
   ///
   /// Emits raw UTF-8 byte offsets instead of UTF-16 code-unit
   /// offsets, so no UTF-16 translation is needed.
   fn find_iter_packed_bytes_inner(&self, haystack: &str) -> Result<Vec<u32>> {
-    let (mut all, needs_sort) = self.collect_matches(haystack);
-
-    if all.is_empty() {
-      return Ok(Vec::new());
-    }
-
-    let selected = if needs_sort {
-      Self::select_non_overlapping(&mut all)
-    } else {
-      all
-    };
-
-    // Pack with raw UTF-8 byte offsets.
-    let mut packed = Vec::with_capacity(selected.len() * 3);
-    for (pat, start, end) in selected {
-      packed.push(pat);
-      packed.push(usize_to_u32("Match start offset", start)?);
-      packed.push(usize_to_u32("Match end offset", end)?);
-    }
-    Ok(packed)
+    pack_byte_offsets(self.collect_matches(haystack)?)
   }
 
   #[must_use]
@@ -2710,21 +2543,19 @@ impl RegexSet {
     start: usize,
     mode: &BoundaryMode,
   ) -> Option<usize> {
-    let boundaries = self.fast_info[index].boundaries;
-    let leading = EdgeBoundaries {
-      trailing_b: false,
-      ..boundaries
-    };
-    if !boundaries.trailing_b
-      || !leading.check_with_mode(haystack, start, start, mode)
+    let boundaries = self.fast_info.get(index)?.boundaries;
+    if !boundaries.trailing.boundary
+      || !boundaries.leading.accepts(haystack, start, mode)
     {
       return None;
     }
     let checks = self
       .alternate_ends
       .get_or_init(|| vec![OnceLock::new(); self.fast_sources.len()]);
-    let alternatives = checks[index]
-      .get_or_init(|| exact_alternatives(&self.fast_sources[index]))
+    let source = self.fast_sources.get(index)?;
+    let alternatives = checks
+      .get(index)?
+      .get_or_init(|| exact_alternatives(source))
       .as_ref()?;
     let suffix = haystack.as_bytes().get(start..)?;
     alternatives.literals()?.iter().find_map(|literal| {
@@ -2751,7 +2582,7 @@ impl RegexSet {
           .iter()
           .zip(&self.fast_info)
           .map(|(source, pi)| {
-            restore_edge_boundaries(&format!("(?:{source})"), &pi.boundaries)
+            restore_edge_boundaries(&format!("(?:{source})"), pi.boundaries)
           })
           .collect::<Vec<_>>();
         MetaRegex::builder()
@@ -2806,8 +2637,10 @@ impl RegexSet {
         let checks = presence
           .checks
           .get_or_init(|| vec![OnceLock::new(); self.fast_sources.len()]);
-        let regex = checks[index]
-          .get_or_init(|| MetaRegex::new(&self.fast_sources[index]).ok())
+        let source = self.fast_sources.get(index)?;
+        let regex = checks
+          .get(index)?
+          .get_or_init(|| MetaRegex::new(source).ok())
           .as_ref()?;
         verified_presence(
           |start, _| self.alternate_end(index, haystack, start, mode).is_some(),
@@ -2873,18 +2706,13 @@ impl RegexSet {
       )));
     }
 
-    let (mut all, needs_sort) = self.collect_matches(haystack);
-    let selected = if needs_sort {
-      Self::select_non_overlapping(&mut all)
-    } else {
-      all
-    };
+    let selected = self.collect_matches(haystack)?;
 
     let mut result = String::with_capacity(haystack.len());
     let mut last: usize = 0;
 
     for (pat, start, end) in selected {
-      result.push_str(&haystack[last..start]);
+      result.push_str(haystack.get(last..start).ok_or_else(span_error)?);
       let replacement = replacements
         .get(pattern_index_to_usize(pat)?)
         .ok_or_else(|| {
@@ -2893,7 +2721,7 @@ impl RegexSet {
       result.push_str(replacement);
       last = end;
     }
-    result.push_str(&haystack[last..]);
+    result.push_str(haystack.get(last..).ok_or_else(span_error)?);
     Ok(result)
   }
 }
@@ -2932,6 +2760,7 @@ pub fn uax29_boundaries(haystack: &[u8]) -> Result<Vec<u32>> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use proptest::strategy::Strategy as _;
   use proptest::test_runner::{
     Config as ProptestConfig, TestCaseError, TestRunner,
   };
@@ -2984,20 +2813,12 @@ mod tests {
   }
 
   #[test]
-  fn find_matching_paren_ignores_class_parens() {
+  fn split_group_ignores_class_parens() {
     let pattern = r"foo(?=\s|[.,;!?)]|$)bar";
-    let start = pattern.find("(?=");
-    assert!(start.is_some(), "fixture must contain lookahead");
-    let Some(start) = start else {
-      return;
-    };
-    let end = find_matching_paren(pattern, start);
-    assert!(end.is_some(), "lookahead should have a matching paren");
-    let Some(end) = end else {
-      return;
-    };
+    let lookahead = pattern.trim_start_matches("foo");
+    let group = split_group(lookahead);
 
-    assert_eq!(&pattern[end..], ")bar");
+    assert_eq!(group, Some((r"(?=\s|[.,;!?)]|$)", "bar")));
   }
 
   #[test]
@@ -3025,7 +2846,7 @@ mod tests {
       for text in ["abč", "éab"] {
         assert!(!set.is_match(text), "{text}");
         assert!(set.which_match(text).is_empty(), "{text}");
-        assert!(set.collect_matches(text).0.is_empty(), "{text}");
+        assert!(set.collect_matches(text)?.is_empty(), "{text}");
       }
     }
     Ok(())
@@ -3073,7 +2894,7 @@ mod tests {
       RegexSet::new(vec![String::from("a"), String::from("z")], options)?;
     let text = "a\u{301}";
     assert_eq!(set.which_match(text), vec![0]);
-    assert_eq!(set.collect_matches(text).0, vec![(0, 0, 1)]);
+    assert_eq!(set.collect_matches(text)?, vec![(0, 0, 1)]);
     Ok(())
   }
 
@@ -3106,7 +2927,7 @@ mod tests {
       assert_eq!(set.which_match(text), expected, "{text}");
       assert_eq!(set.is_match(text), !expected.is_empty(), "{text}");
       if text == "ab" {
-        assert_eq!(set.collect_matches(text).0, vec![(0, 0, 2)]);
+        assert_eq!(set.collect_matches(text)?, vec![(0, 0, 2)]);
       }
     }
     Ok(())
@@ -3275,6 +3096,97 @@ mod tests {
       vec![0, 2, 3],
       "expected raw UTF-8 byte offsets"
     );
+    Ok(())
+  }
+
+  /// Checks byte and UTF-16 offsets against a scan for the literal.
+  fn assert_literal_offsets(literal: &str, haystack: &str) -> Result<()> {
+    let mut bytes = Vec::new();
+    let mut utf16 = Vec::new();
+    for (start, found) in haystack.match_indices(literal) {
+      let end = start.saturating_add(found.len());
+      let (before, _) = haystack.split_at(start);
+      let (through, _) = haystack.split_at(end);
+      bytes.extend([
+        0,
+        usize_to_u32("start", start)?,
+        usize_to_u32("end", end)?,
+      ]);
+      utf16.extend([
+        0,
+        usize_to_u32("start", before.encode_utf16().count())?,
+        usize_to_u32("end", through.encode_utf16().count())?,
+      ]);
+    }
+    let escaped = regex::escape(literal);
+    // A backreference to an empty group forces the fallback engine.
+    for pattern in [escaped.clone(), format!(r"(){escaped}\1")] {
+      let set = RegexSet::new(vec![pattern], Options::default())?;
+      assert_eq!(set.find_iter_packed_bytes(haystack)?, bytes, "{literal}");
+      assert_eq!(set.find_iter_packed(haystack)?, utf16, "{literal}");
+      assert_eq!(set.is_match(haystack), !bytes.is_empty(), "{literal}");
+      assert_eq!(
+        set.replace_all(haystack, &[String::from("é")])?,
+        haystack.replace(literal, "é"),
+        "{literal}"
+      );
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn segmenter_scan_agrees_with_every_character() {
+    // Offsets around the block size, before and after other wide characters.
+    for prefix in ["", "–", "हिन्दी", "é", "🦊"] {
+      for padding in [0, 1, 30, 31, 32, 33, 63, 64, 65, 1_000] {
+        for ch in ["", "a", "é", "–", "ह", "ก", "日", "각", "🦊", "𠀀"]
+        {
+          let text = format!("{prefix}{}{ch}", "a".repeat(padding));
+          assert_eq!(
+            needs_segmenter(&text),
+            text.chars().any(char_needs_segmenter),
+            "{text}"
+          );
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn literal_offsets_agree_with_a_scan() -> Result<()> {
+    const SYMBOLS: &[&str] = &["a", "b", " ", "é", "日", "🦊", "\u{301}"];
+    let text = |max| {
+      proptest::collection::vec(proptest::sample::select(SYMBOLS), 0..max)
+        .prop_map(|parts| parts.concat())
+    };
+    let literals =
+      text(3).prop_filter("nonempty", |candidate| !candidate.is_empty());
+    TestRunner::new(ProptestConfig::with_cases(256))
+      .run(&(literals, text(40)), |(literal, haystack)| {
+        assert_literal_offsets(&literal, &haystack)
+          .map_err(|error| test_case_error(&error))
+      })
+      .map_err(|error| Error::from_reason(error.to_string()))
+  }
+
+  #[test]
+  fn literal_offsets_hold_at_the_edges_of_the_text() -> Result<()> {
+    let long = "é🦊 ".repeat(50_000);
+    for haystack in ["", "x", "xaé日🦊", "éx", "xéx", &format!("x{long}")]
+    {
+      assert_literal_offsets("x", haystack)?;
+    }
+    for haystack in [
+      "",
+      "日",
+      "x日",
+      "日日",
+      "🦊é日",
+      &format!("{long}日"),
+      &long,
+    ] {
+      assert_literal_offsets("日", haystack)?;
+    }
     Ok(())
   }
 

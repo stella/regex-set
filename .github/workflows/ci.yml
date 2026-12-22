@@ -65,6 +65,8 @@ jobs:
               - 'deny.toml'
               - 'hawk.toml'
               - 'rustfmt.toml'
+              - '.cargo/config.toml'
+              - 'stll-rust-policy.json'
             build:
               - '__test__/**'
               - 'VERSION'
@@ -185,9 +187,9 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bun fmt --check
-      - run: bun run check:toolchain
-        if: needs.check-changes.outputs.toolchain-changed == 'true'
-      - run: bun test scripts/tooling-adoption.test.ts scripts/shared-policy.test.ts
+      - name: Check Rust policy
+        run: bunx --no-install stll-rust-policy --check
+      - run: bun test scripts/tooling-adoption.test.ts scripts/shared-policy.test.ts scripts/version-sync.test.mjs
       - run: bun test scripts/release-workflow.test.mjs
       - run: node scripts/build-single-thread.test.mjs
       - run: bun test ./scripts/ci-result.test.ts

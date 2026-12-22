@@ -14,6 +14,15 @@ struct State {
   output: Vec<u8>,
 }
 
+impl State {
+  fn set(&self, handle: u32) -> Result<&RegexSet, String> {
+    self
+      .sets
+      .get(&handle)
+      .ok_or_else(|| "Unknown WASM matcher handle".to_owned())
+  }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
@@ -65,48 +74,60 @@ enum Request {
 }
 
 #[derive(Serialize)]
-struct Response<T: Serialize> {
+struct Response {
   ok: bool,
-  value: Option<T>,
+  value: Option<serde_json::Value>,
   error: Option<String>,
 }
 
+/// Allocate an input buffer that the next [`dispatch`] call consumes.
+// The export attribute is the only unsafe construct; the buffer stays owned.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn alloc(length: usize) -> *mut u8 {
   let mut input = vec![0; length].into_boxed_slice();
   let pointer = input.as_mut_ptr();
   STATE.with_borrow_mut(|state| {
-    state.inputs.insert(pointer as usize, input);
+    state.inputs.insert(pointer.addr(), input);
   });
   pointer
 }
 
-/// Dispatches a serialized request from the module's shared memory.
+/// Run the serialized request in the buffer that [`alloc`] returned.
 ///
-/// # Safety
-///
-/// `pointer` must be the pointer returned by this module's [`alloc`] for an
-/// allocation of exactly `length` bytes. That allocation must not have been
-/// passed to `dispatch` before, and neither the pointer nor any aliases to its
-/// allocation may be used during or after this call.
+/// The pointer is only a key for the owned buffer, so an unknown pointer or a
+/// different length traps without a memory access.
+// The export attribute is the only unsafe construct.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dispatch(pointer: *mut u8, length: usize) {
-  let input = STATE.with_borrow_mut(|state| {
-    state
-      .inputs
-      .remove(&(pointer as usize))
-      .expect("dispatch pointer must come from alloc")
-  });
-  assert_eq!(input.len(), length, "dispatch length must match alloc");
-  let result = run(&input);
-  STATE.with_borrow_mut(|state| state.output = result);
+pub extern "C" fn dispatch(pointer: *mut u8, length: usize) {
+  let output = respond(run(&take_input(pointer.addr(), length)));
+  STATE.with_borrow_mut(|state| state.output = output);
 }
 
+/// Remove an allocated input. A wrong address or length is a broken caller
+/// contract, which stops the instance and leaves the inputs unchanged.
+fn take_input(address: usize, length: usize) -> Box<[u8]> {
+  let allocated = STATE
+    .with_borrow(|state| state.inputs.get(&address).map(|input| input.len()));
+  assert!(allocated.is_some(), "dispatch pointer must come from alloc");
+  assert_eq!(allocated, Some(length), "dispatch length must match alloc");
+  STATE
+    .with_borrow_mut(|state| state.inputs.remove(&address))
+    .unwrap_or_default()
+}
+
+/// Return the address of the last response.
+// The export attribute is the only unsafe construct.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn output_pointer() -> *const u8 {
   STATE.with_borrow(|state| state.output.as_ptr())
 }
 
+/// Return the byte length of the last response.
+// The export attribute is the only unsafe construct.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn output_length() -> usize {
   STATE.with_borrow(|state| state.output.len())
@@ -119,11 +140,12 @@ fn options(whole_words: bool, unicode_boundaries: bool) -> Options {
     .build()
 }
 
-fn run(input: &[u8]) -> Vec<u8> {
-  let result = serde_json::from_slice(input)
-    .map_err(|error| error.to_string())
-    .and_then(execute);
-  serde_json::to_vec(&match result {
+/// Response for a value that JSON cannot represent.
+const UNSERIALIZABLE_RESPONSE: &[u8] =
+  br#"{"ok":false,"value":null,"error":"response is not serializable"}"#;
+
+fn respond(result: Result<serde_json::Value, String>) -> Vec<u8> {
+  let response = match result {
     Ok(value) => Response {
       ok: true,
       value: Some(value),
@@ -134,8 +156,15 @@ fn run(input: &[u8]) -> Vec<u8> {
       value: None,
       error: Some(error),
     },
-  })
-  .expect("serializing a JSON response cannot fail")
+  };
+  serde_json::to_vec(&response)
+    .unwrap_or_else(|_| UNSERIALIZABLE_RESPONSE.to_vec())
+}
+
+fn run(input: &[u8]) -> Result<serde_json::Value, String> {
+  serde_json::from_slice(input)
+    .map_err(|error| error.to_string())
+    .and_then(execute)
 }
 
 fn execute(request: Request) -> Result<serde_json::Value, String> {
@@ -176,52 +205,43 @@ fn execute(request: Request) -> Result<serde_json::Value, String> {
       Request::Boundaries { haystack } => serde_json::json!(
         uax29_boundaries(&haystack).map_err(|e| e.to_string())?
       ),
-      request => {
-        let handle = match &request {
-          Request::Counts { handle }
-          | Request::IsMatch { handle, .. }
-          | Request::IsMatchBuf { handle, .. }
-          | Request::Find { handle, .. }
-          | Request::FindBuf { handle, .. }
-          | Request::Which { handle, .. }
-          | Request::Replace { handle, .. } => *handle,
-          _ => unreachable!(),
-        };
-        let set = state
-          .sets
-          .get(&handle)
-          .ok_or("Unknown WASM matcher handle")?;
-        match request {
-          Request::Counts { .. } => serde_json::json!(set.engine_path_counts()),
-          Request::IsMatch { haystack, .. } => {
-            serde_json::json!(set.is_match(&haystack))
-          }
-          Request::IsMatchBuf { haystack, .. } => serde_json::json!(
-            set.is_match_buf(&haystack).map_err(|e| e.to_string())?
-          ),
-          Request::Find { haystack, .. } => serde_json::json!(
-            set.find_iter_packed(&haystack).map_err(|e| e.to_string())?
-          ),
-          Request::FindBuf { haystack, .. } => serde_json::json!(
-            set
-              .find_iter_packed_buf(&haystack)
-              .map_err(|e| e.to_string())?
-          ),
-          Request::Which { haystack, .. } => {
-            serde_json::json!(set.which_match(&haystack))
-          }
-          Request::Replace {
-            haystack,
-            replacements,
-            ..
-          } => serde_json::json!(
-            set
-              .replace_all(&haystack, &replacements)
-              .map_err(|e| e.to_string())?
-          ),
-          _ => unreachable!(),
-        }
+      Request::Counts { handle } => {
+        serde_json::json!(state.set(handle)?.engine_path_counts())
       }
+      Request::IsMatch { handle, haystack } => {
+        serde_json::json!(state.set(handle)?.is_match(&haystack))
+      }
+      Request::IsMatchBuf { handle, haystack } => serde_json::json!(
+        state
+          .set(handle)?
+          .is_match_buf(&haystack)
+          .map_err(|e| e.to_string())?
+      ),
+      Request::Find { handle, haystack } => serde_json::json!(
+        state
+          .set(handle)?
+          .find_iter_packed(&haystack)
+          .map_err(|e| e.to_string())?
+      ),
+      Request::FindBuf { handle, haystack } => serde_json::json!(
+        state
+          .set(handle)?
+          .find_iter_packed_buf(&haystack)
+          .map_err(|e| e.to_string())?
+      ),
+      Request::Which { handle, haystack } => {
+        serde_json::json!(state.set(handle)?.which_match(&haystack))
+      }
+      Request::Replace {
+        handle,
+        haystack,
+        replacements,
+      } => serde_json::json!(
+        state
+          .set(handle)?
+          .replace_all(&haystack, &replacements)
+          .map_err(|e| e.to_string())?
+      ),
     };
     Ok(value)
   })
@@ -229,11 +249,74 @@ fn execute(request: Request) -> Result<serde_json::Value, String> {
 
 #[cfg(test)]
 mod tests {
-  use super::*;
+  use super::{STATE, UNSERIALIZABLE_RESPONSE};
+  use super::{
+    alloc, dispatch, output_length, output_pointer, respond, run, take_input,
+  };
+
   #[test]
-  fn rejects_malformed_requests() {
+  fn rejects_malformed_requests() -> serde_json::Result<()> {
     let response: serde_json::Value =
-      serde_json::from_slice(&run(b"nope")).unwrap();
-    assert_eq!(response["ok"], false);
+      serde_json::from_slice(&respond(run(b"nope")))?;
+    assert_eq!(response.get("ok"), Some(&serde_json::json!(false)));
+    Ok(())
+  }
+
+  #[test]
+  fn reports_unknown_handles_for_every_matcher_request() {
+    for request in [
+      r#"{"op":"counts","handle":7}"#,
+      r#"{"op":"is_match","handle":7,"haystack":""}"#,
+      r#"{"op":"is_match_buf","handle":7,"haystack":[]}"#,
+      r#"{"op":"find","handle":7,"haystack":""}"#,
+      r#"{"op":"find_buf","handle":7,"haystack":[]}"#,
+      r#"{"op":"which","handle":7,"haystack":""}"#,
+      r#"{"op":"replace","handle":7,"haystack":"","replacements":[]}"#,
+    ] {
+      assert_eq!(
+        run(request.as_bytes()),
+        Err("Unknown WASM matcher handle".to_owned()),
+        "{request}"
+      );
+    }
+  }
+
+  #[test]
+  #[should_panic(expected = "dispatch pointer must come from alloc")]
+  fn unknown_inputs_stop_the_instance() {
+    drop(take_input(0, 0));
+  }
+
+  #[test]
+  #[should_panic(expected = "dispatch length must match alloc")]
+  fn wrong_lengths_stop_the_instance() {
+    drop(take_input(alloc(4).addr(), 5));
+  }
+
+  #[test]
+  fn a_wrong_length_keeps_the_input_for_the_right_call() {
+    let pointer = alloc(4);
+    for length in [0, 3, 5, usize::MAX] {
+      assert!(
+        std::panic::catch_unwind(|| take_input(pointer.addr(), length))
+          .is_err(),
+        "{length}"
+      );
+    }
+    dispatch(pointer, 4);
+    STATE.with_borrow(|state| {
+      assert!(state.inputs.is_empty(), "dispatch consumes the input");
+      assert!(state.output.starts_with(br#"{"ok":false"#), "zeroed input");
+      assert_eq!(output_length(), state.output.len());
+      assert_eq!(output_pointer(), state.output.as_ptr());
+    });
+  }
+
+  #[test]
+  fn fallback_response_is_valid_json() -> serde_json::Result<()> {
+    let response: serde_json::Value =
+      serde_json::from_slice(UNSERIALIZABLE_RESPONSE)?;
+    assert_eq!(response.get("ok"), Some(&serde_json::json!(false)));
+    Ok(())
   }
 }

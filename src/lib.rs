@@ -36,9 +36,12 @@ pub struct RegexSet {
 }
 
 #[napi]
+#[expect(
+  clippy::needless_pass_by_value,
+  reason = "NAPI passes converted arguments by value"
+)]
 impl RegexSet {
   #[napi(constructor)]
-  #[allow(clippy::needless_pass_by_value)]
   pub fn new(
     patterns: Vec<String>,
     options: Option<Options>,
@@ -68,13 +71,11 @@ impl RegexSet {
 
   #[napi]
   #[must_use]
-  #[allow(clippy::needless_pass_by_value)]
   pub fn is_match(&self, haystack: String) -> bool {
     self.inner.is_match(&haystack)
   }
 
   #[napi(js_name = "_isMatchBuf")]
-  #[allow(clippy::needless_pass_by_value)]
   pub fn is_match_buf(&self, haystack: Buffer) -> Result<bool> {
     self
       .inner
@@ -83,7 +84,6 @@ impl RegexSet {
   }
 
   #[napi(js_name = "_findIterPacked")]
-  #[allow(clippy::needless_pass_by_value)]
   pub fn find_iter_packed(&self, haystack: String) -> Result<Uint32Array> {
     self
       .inner
@@ -93,7 +93,6 @@ impl RegexSet {
   }
 
   #[napi(js_name = "_findIterPackedBuf")]
-  #[allow(clippy::needless_pass_by_value)]
   pub fn find_iter_packed_buf(&self, haystack: Buffer) -> Result<Uint32Array> {
     self
       .inner
@@ -104,13 +103,11 @@ impl RegexSet {
 
   #[napi]
   #[must_use]
-  #[allow(clippy::needless_pass_by_value)]
   pub fn which_match(&self, haystack: String) -> Vec<u32> {
     self.inner.which_match(&haystack)
   }
 
   #[napi]
-  #[allow(clippy::needless_pass_by_value)]
   pub fn replace_all(
     &self,
     haystack: String,
@@ -124,14 +121,16 @@ impl RegexSet {
 }
 
 #[napi(js_name = "_uax29Boundaries")]
-#[allow(clippy::needless_pass_by_value)]
+#[allow(
+  clippy::needless_pass_by_value,
+  reason = "NAPI passes converted arguments by value"
+)]
 pub fn uax29_boundaries(haystack: Buffer) -> Result<Vec<u32>> {
   core::uax29_boundaries(haystack.as_ref())
     .map_err(|error| core_to_napi_error(&error))
 }
 
 #[napi(js_name = "_prepareRegexSet")]
-#[allow(clippy::needless_pass_by_value)]
 pub fn prepare_regex_set(
   patterns: Vec<String>,
   options: Option<Options>,

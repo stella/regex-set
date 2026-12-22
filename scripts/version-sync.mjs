@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -139,6 +139,12 @@ function readBunLockVersion(bunLock, packageName) {
   return null;
 }
 
+/** @param {unknown} version */
+function displayVersion(version) {
+  if (version === undefined) return "<missing>";
+  return typeof version === "string" ? version : JSON.stringify(version);
+}
+
 /** @param {unknown} value
  * @param {ReadonlySet<string>} expectedPurls
  * @param {string} expectedVersion
@@ -165,10 +171,9 @@ function collectSbomVersionDrift(
     expectedPurls.has(value["purl"]) &&
     value["version"] !== expectedVersion
   ) {
-    const version = value["version"] ?? "<missing>";
-    const displayedVersion =
-      typeof version === "string" ? version : JSON.stringify(version);
-    results.push(`${value["purl"]}: version=${displayedVersion}`);
+    results.push(
+      `${value["purl"]}: version=${displayVersion(value["version"])}`,
+    );
   }
 
   for (const child of Object.values(value)) {
@@ -192,13 +197,6 @@ function replaceSbomVersionForPurl(provenanceSbom, purl, nextVersion) {
 function packageMeta() {
   const root = readPackageManifest(repoPath("package.json"));
   const cargoTomlPath = repoPath("Cargo.toml");
-  const cargoToml = readText(cargoTomlPath);
-  const cargoNameMatch = cargoToml.match(/^name = "([^"]+)"$/m);
-  const cargoName = cargoNameMatch?.at(1);
-  if (cargoName === undefined) {
-    throw new Error(`Missing Cargo package name in ${cargoTomlPath}`);
-  }
-
   const [scope, baseName] = root.name.split("/");
   if (!scope || !baseName) {
     throw new Error(`Expected scoped package name, got ${root.name}`);
@@ -206,7 +204,6 @@ function packageMeta() {
 
   return {
     root,
-    cargoName,
     optionalPrefix: `${scope}/${baseName}-`,
     packageJsonPath: repoPath("package.json"),
     cargoTomlPath,
@@ -240,17 +237,67 @@ function workspaceCargoTomlPaths() {
   return paths;
 }
 
-/** @param {string[]} cargoTomlPaths */
-function cargoPackageNames(cargoTomlPaths) {
-  return cargoTomlPaths.map((cargoTomlPath) => {
-    const cargoToml = readText(cargoTomlPath);
-    const cargoNameMatch = cargoToml.match(/^name = "([^"]+)"$/m);
-    const cargoName = cargoNameMatch?.at(1);
-    if (cargoName === undefined) {
-      throw new Error(`Missing Cargo package name in ${cargoTomlPath}`);
+/** @param {string[]} paths */
+function readCargoWorkspace(paths) {
+  const manifests = paths.map((filePath) => {
+    const source = readText(filePath);
+    const document = Bun.TOML.parse(source);
+    if (!isRecord(document) || !isRecord(document["package"])) {
+      throw new Error(`Missing Cargo package in ${filePath}`);
     }
-    return cargoName;
+    const pkg = document["package"];
+    const name = pkg["name"];
+    if (typeof name !== "string" || !name) {
+      throw new Error(`Missing Cargo package name in ${filePath}`);
+    }
+    // The Rust policy generator records ownership in the leading comments.
+    const header = source.match(/^(?:#[^\n]*\n)*/u)?.[0] ?? "";
+    const versions = new Map([["version", pkg]]);
+    return {
+      filePath,
+      document,
+      header,
+      name,
+      publish: pkg["publish"],
+      versions,
+    };
   });
+  const cargoNames = manifests.map(({ name }) => name);
+  for (const { document, filePath, versions } of manifests) {
+    for (const section of [
+      "dependencies",
+      "dev-dependencies",
+      "build-dependencies",
+    ]) {
+      const dependencies = document[section];
+      if (!isRecord(dependencies)) continue;
+      for (const [key, dependency] of Object.entries(dependencies)) {
+        const name =
+          isRecord(dependency) && typeof dependency["package"] === "string"
+            ? dependency["package"]
+            : key;
+        if (!cargoNames.includes(name)) continue;
+        if (!isRecord(dependency)) {
+          throw new Error(
+            `${filePath}: expected a workspace dependency table for ${section}.${key}`,
+          );
+        }
+        versions.set(`${section}.${key}.version`, dependency);
+      }
+    }
+  }
+  return { manifests, cargoNames };
+}
+
+/** @param {string[]} paths
+ * @param {string} nextVersion */
+export function syncCargoManifestVersions(paths, nextVersion) {
+  const { manifests, cargoNames } = readCargoWorkspace(paths);
+  for (const { filePath, document, header, versions } of manifests) {
+    for (const table of versions.values()) table["version"] = nextVersion;
+    writeText(filePath, header + Bun.TOML.stringify(document));
+  }
+  return cargoNames;
 }
 
 function platformPackageManifests() {
@@ -329,42 +376,26 @@ function mismatches(expectedVersion) {
     }
   }
 
-  const cargoTomlPaths = workspaceCargoTomlPaths();
-  const cargoNames = cargoPackageNames(cargoTomlPaths);
-  for (const cargoTomlPath of cargoTomlPaths) {
-    const cargoToml = readText(cargoTomlPath);
-    const cargoVersionMatch = cargoToml.match(/^version = "([^"]+)"$/m);
-    if (!cargoVersionMatch || cargoVersionMatch[1] !== expectedVersion) {
-      results.push(
-        `${cargoTomlPath}: version=${cargoVersionMatch?.[1] ?? "<missing>"}`,
-      );
-    }
-    if (
-      cargoTomlPath === meta.cargoTomlPath &&
-      !/^publish = false$/m.test(cargoToml)
-    ) {
-      results.push(`${cargoTomlPath}: root N-API crate must remain private`);
-    }
-    if (
-      cargoTomlPath === repoPath("crates", "core", "Cargo.toml") &&
-      !/^publish = \["crates-io"\]$/m.test(cargoToml)
-    ) {
-      results.push(
-        `${cargoTomlPath}: core crate must publish only to crates.io`,
-      );
-    }
-    for (const cargoName of cargoNames) {
-      const dependencyVersion = cargoToml.match(
-        new RegExp(
-          `^${escapeRegex(cargoName)} = \\{[^\\n]*version = "([^"]+)"`,
-          "m",
-        ),
-      );
-      if (dependencyVersion && dependencyVersion[1] !== expectedVersion) {
-        results.push(
-          `${cargoTomlPath}: dependencies.${cargoName}.version=${dependencyVersion[1]}`,
-        );
+  const { manifests, cargoNames } = readCargoWorkspace(
+    workspaceCargoTomlPaths(),
+  );
+  for (const { filePath, publish, versions } of manifests) {
+    for (const [field, table] of versions) {
+      const version = table["version"];
+      if (version !== expectedVersion) {
+        results.push(`${filePath}: ${field}=${displayVersion(version)}`);
       }
+    }
+    if (filePath === meta.cargoTomlPath && publish !== false) {
+      results.push(`${filePath}: root N-API crate must remain private`);
+    }
+    if (
+      filePath === repoPath("crates", "core", "Cargo.toml") &&
+      (!Array.isArray(publish) ||
+        publish.length !== 1 ||
+        publish[0] !== "crates-io")
+    ) {
+      results.push(`${filePath}: core crate must publish only to crates.io`);
     }
   }
 
@@ -497,28 +528,10 @@ function syncVersion(nextVersion) {
     writeJson(manifestPath, manifest);
   }
 
-  const cargoTomlPaths = workspaceCargoTomlPaths();
-  const cargoNames = cargoPackageNames(cargoTomlPaths);
-  for (const cargoTomlPath of cargoTomlPaths) {
-    let cargoToml = readText(cargoTomlPath);
-    cargoToml = replaceRequired(
-      cargoToml,
-      /^version = "([^"]+)"$/m,
-      `version = "${nextVersion}"`,
-      cargoTomlPath,
-    );
-    for (const cargoName of cargoNames) {
-      cargoToml = replaceIfPresent(
-        cargoToml,
-        new RegExp(
-          `^(${escapeRegex(cargoName)} = \\{[^\\n]*version = ")[^"]+(")`,
-          "m",
-        ),
-        `$1${nextVersion}$2`,
-      );
-    }
-    writeText(cargoTomlPath, cargoToml);
-  }
+  const cargoNames = syncCargoManifestVersions(
+    workspaceCargoTomlPaths(),
+    nextVersion,
+  );
 
   for (const cargoName of cargoNames) {
     execFileSync(
@@ -616,7 +629,7 @@ function main() {
 
   if (command !== "sync" && command !== "check") {
     console.error(
-      "Usage: node scripts/version-sync.mjs <sync|check> [--version <semver>] [--tag <git-tag>]",
+      "Usage: bun scripts/version-sync.mjs <sync|check> [--version <semver>] [--tag <git-tag>]",
     );
     process.exit(1);
   }
