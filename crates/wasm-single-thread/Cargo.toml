@@ -2,7 +2,7 @@
 # stll-rust-policy-owned-v1: [["lints","workspace"]]
 [package]
 name = "stella-regex-set-wasm-single-thread"
-version = "1.1.3"
+version = "1.1.4"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
@@ -19,7 +19,7 @@ version = "1"
 features = ["derive"]
 
 [dependencies.stella-regex-set-core]
-version = "1.1.3"
+version = "1.1.4"
 path = "../core"
 
 [lints]
