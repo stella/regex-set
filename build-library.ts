@@ -1,8 +1,10 @@
 /// <reference types="bun-types" />
 
-import { copyFile, rm } from "node:fs/promises";
+import { access, copyFile, rm } from "node:fs/promises";
 
+import manifest from "./package.json" with { type: "json" };
 import { injectWasmFetchGuard } from "./src/wasm-fetch-guard.ts";
+import wasmManifest from "./wasm/package.json" with { type: "json" };
 
 const binary = "regex-set.wasm32-wasi.wasm";
 const output = "wasm/dist";
@@ -72,4 +74,7 @@ if (import.meta.main && Bun.argv.includes("--single-thread")) {
   });
   await Bun.build({ ...browser, entrypoints: ["wasi-worker-browser.mjs"] });
   await copyFile(binary, `${output}/${binary}`);
+  // Bun can omit typed bundles while still emitting JS and declarations.
+  await access(manifest.exports["."].aot);
+  await access(`wasm/${wasmManifest.exports["./vite"].aot}`);
 }
