@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.4
+
+### Patch Changes
+
+- [#329](https://github.com/stella/regex-set/pull/329) [`74818f5`](https://github.com/stella/regex-set/commit/74818f56ac540fae5b2ddbd1c4bae29b93ed8041) Thanks [@jan-kubica](https://github.com/jan-kubica)! - Expose typed bundles to Bun AOT consumers for the native search and Vite plugin entries.
+
+- [#326](https://github.com/stella/regex-set/pull/326) [`4a02eaa`](https://github.com/stella/regex-set/commit/4a02eaaa5de222a2167bbaa1db085da8544214d6) Thanks [@jan-kubica](https://github.com/jan-kubica)! - Use explicit bounds in the pattern parser and offset conversion.
+
 ## 1.1.3
 
 ### Patch Changes
