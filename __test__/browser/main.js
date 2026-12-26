@@ -2,6 +2,8 @@
 // outcome into #out for check.mjs.
 import singleThreadWasmUrl from "@stll/regex-set-wasm/single-thread/wasm?url";
 
+import { checkEngine } from "./engine-contract.mjs";
+
 const out = document.getElementById("out");
 
 const assertEqual = (label, actual, expected) => {
@@ -23,6 +25,7 @@ const expected = [
 ];
 
 const search = (label, RegexSet) => {
+  checkEngine(RegexSet);
   const found = new RegexSet(patterns).findIter(haystack);
   for (const match of found) {
     assertEqual(

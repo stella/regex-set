@@ -20,21 +20,18 @@ export type NativeBinding = {
     patterns: string[],
     options?: NativeOptions | null,
   ) => Uint8Array;
-  _uax29Boundaries: (haystack: Buffer | Uint8Array) => number[];
+  _uax29Boundaries: (haystack: Uint8Array) => number[];
 };
 
-type NativeOptions = {
-  wholeWords?: boolean;
-  unicodeBoundaries?: boolean;
-};
+export type NativeOptions = Pick<Options, "wholeWords" | "unicodeBoundaries">;
 
 type NativeRegexSetInstance = {
-  patternCount: number;
-  _enginePathCounts(): Uint32Array;
+  readonly patternCount: number;
+  _enginePathCounts(): number[];
   isMatch(haystack: string): boolean;
-  _isMatchBuf(haystack: Buffer | Uint8Array): boolean;
+  _isMatchBuf: (haystack: Uint8Array) => boolean;
   _findIterPacked(haystack: string): Uint32Array;
-  _findIterPackedBuf(haystack: Buffer | Uint8Array): Uint32Array;
+  _findIterPackedBuf: (haystack: Uint8Array) => Uint32Array;
   whichMatch(haystack: string): number[];
   replaceAll(haystack: string, replacements: string[]): string;
 };

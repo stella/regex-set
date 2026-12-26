@@ -1,4 +1,4 @@
-use napi::bindgen_prelude::{Buffer, Error, Result, Uint32Array};
+use napi::bindgen_prelude::{Error, Result, Uint8Array, Uint32Array};
 use napi_derive::napi;
 use stella_regex_set_core as core;
 
@@ -45,7 +45,7 @@ impl RegexSet {
   pub fn new(
     patterns: Vec<String>,
     options: Option<Options>,
-    prepared: Option<Buffer>,
+    prepared: Option<Uint8Array>,
   ) -> Result<Self> {
     let options = resolve_options(options);
     let inner = if let Some(prepared) = prepared {
@@ -76,7 +76,7 @@ impl RegexSet {
   }
 
   #[napi(js_name = "_isMatchBuf")]
-  pub fn is_match_buf(&self, haystack: Buffer) -> Result<bool> {
+  pub fn is_match_buf(&self, haystack: Uint8Array) -> Result<bool> {
     self
       .inner
       .is_match_buf(haystack.as_ref())
@@ -93,7 +93,10 @@ impl RegexSet {
   }
 
   #[napi(js_name = "_findIterPackedBuf")]
-  pub fn find_iter_packed_buf(&self, haystack: Buffer) -> Result<Uint32Array> {
+  pub fn find_iter_packed_buf(
+    &self,
+    haystack: Uint8Array,
+  ) -> Result<Uint32Array> {
     self
       .inner
       .find_iter_packed_buf(haystack.as_ref())
@@ -125,7 +128,7 @@ impl RegexSet {
   clippy::needless_pass_by_value,
   reason = "NAPI passes converted arguments by value"
 )]
-pub fn uax29_boundaries(haystack: Buffer) -> Result<Vec<u32>> {
+pub fn uax29_boundaries(haystack: Uint8Array) -> Result<Vec<u32>> {
   core::uax29_boundaries(haystack.as_ref())
     .map_err(|error| core_to_napi_error(&error))
 }
@@ -134,8 +137,8 @@ pub fn uax29_boundaries(haystack: Buffer) -> Result<Vec<u32>> {
 pub fn prepare_regex_set(
   patterns: Vec<String>,
   options: Option<Options>,
-) -> Result<Buffer> {
+) -> Result<Uint8Array> {
   core::RegexSet::prepare(patterns, resolve_options(options))
-    .map(Buffer::from)
+    .map(Uint8Array::new)
     .map_err(|error| core_to_napi_error(&error))
 }

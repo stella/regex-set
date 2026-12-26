@@ -12,14 +12,14 @@ export declare class RegexSet {
   constructor(
     patterns: Array<string>,
     options?: Options | undefined | null,
-    prepared?: Buffer | undefined | null,
+    prepared?: Uint8Array | undefined | null,
   );
   get patternCount(): number;
   _enginePathCounts(): Array<number>;
   isMatch(haystack: string): boolean;
-  _isMatchBuf(haystack: Buffer): boolean;
+  _isMatchBuf(haystack: Uint8Array): boolean;
   _findIterPacked(haystack: string): Uint32Array;
-  _findIterPackedBuf(haystack: Buffer): Uint32Array;
+  _findIterPackedBuf(haystack: Uint8Array): Uint32Array;
   whichMatch(haystack: string): Array<number>;
   replaceAll(haystack: string, replacements: Array<string>): string;
 }
@@ -27,9 +27,9 @@ export declare class RegexSet {
 export declare function _prepareRegexSet(
   patterns: Array<string>,
   options?: Options | undefined | null,
-): Buffer;
+): Uint8Array;
 
-export declare function _uax29Boundaries(haystack: Buffer): Array<number>;
+export declare function _uax29Boundaries(haystack: Uint8Array): Array<number>;
 
 export interface Match {
   pattern: number;
@@ -42,7 +42,9 @@ export interface Options {
   unicodeBoundaries?: boolean;
 }
 
-import type { NativeBinding } from "./src/core";
-
-declare const binding: NativeBinding;
+declare const binding: {
+  RegexSet: typeof RegexSet;
+  _prepareRegexSet: typeof _prepareRegexSet;
+  _uax29Boundaries: typeof _uax29Boundaries;
+};
 export default binding;
