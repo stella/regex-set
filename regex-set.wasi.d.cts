@@ -6,14 +6,14 @@ export declare class RegexSet {
   constructor(
     patterns: Array<string>,
     options?: Options | undefined | null,
-    prepared?: Buffer | undefined | null,
+    prepared?: Uint8Array | undefined | null,
   );
   get patternCount(): number;
   _enginePathCounts(): Array<number>;
   isMatch(haystack: string): boolean;
-  _isMatchBuf(haystack: Buffer): boolean;
+  _isMatchBuf(haystack: Uint8Array): boolean;
   _findIterPacked(haystack: string): Uint32Array;
-  _findIterPackedBuf(haystack: Buffer): Uint32Array;
+  _findIterPackedBuf(haystack: Uint8Array): Uint32Array;
   whichMatch(haystack: string): Array<number>;
   replaceAll(haystack: string, replacements: Array<string>): string;
 }
@@ -23,7 +23,7 @@ export declare function _prepareRegexSet(
   options?: Options | undefined | null,
 ): Buffer;
 
-export declare function _uax29Boundaries(haystack: Buffer): Array<number>;
+export declare function _uax29Boundaries(haystack: Uint8Array): Array<number>;
 
 export interface Match {
   pattern: number;
