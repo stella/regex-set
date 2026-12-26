@@ -1,4 +1,5 @@
 // Exercise the same prepared bytes and diagnostics in every runtime.
+/** @param {typeof import("../../src/core").RegexSet} RegexSet */
 export const checkEngine = (RegexSet) => {
   const patterns = ["café", "[0-9]+"];
   const direct = new RegexSet(patterns);
