@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.5
+
+### Patch Changes
+
+- [#334](https://github.com/stella/regex-set/pull/334) [`34afaf8`](https://github.com/stella/regex-set/commit/34afaf8313683094d0b0e01600ffd5d9985500d6) Thanks [@jan-kubica](https://github.com/jan-kubica)! - Accept byte views consistently across native and WebAssembly engines. Align engine diagnostics and validate single-thread match responses.
+
+- [#337](https://github.com/stella/regex-set/pull/337) [`4480516`](https://github.com/stella/regex-set/commit/44805169b7238569ba47bde2596ed4d39fc9ed66) Thanks [@jan-kubica](https://github.com/jan-kubica)! - Update the fallback engine to `fancy-regex` 0.22 and refresh the Rust dependencies.
+
 ## 1.1.4
 
 ### Patch Changes

@@ -3589,7 +3589,7 @@
       "version": "0.4.12"
     },
     {
-      "bom-ref": "pkg:cargo/stella-regex-set-core@1.1.4",
+      "bom-ref": "pkg:cargo/stella-regex-set-core@1.1.5",
       "evidence": {
         "identity": [
           {
@@ -3614,12 +3614,12 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/stella-regex-set-core@1.1.4",
+      "purl": "pkg:cargo/stella-regex-set-core@1.1.5",
       "type": "library",
-      "version": "1.1.4"
+      "version": "1.1.5"
     },
     {
-      "bom-ref": "pkg:cargo/stella-regex-set-wasm-single-thread@1.1.4",
+      "bom-ref": "pkg:cargo/stella-regex-set-wasm-single-thread@1.1.5",
       "evidence": {
         "identity": [
           {
@@ -3644,12 +3644,12 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/stella-regex-set-wasm-single-thread@1.1.4",
+      "purl": "pkg:cargo/stella-regex-set-wasm-single-thread@1.1.5",
       "type": "library",
-      "version": "1.1.4"
+      "version": "1.1.5"
     },
     {
-      "bom-ref": "pkg:cargo/stella-regex-set@1.1.4",
+      "bom-ref": "pkg:cargo/stella-regex-set@1.1.5",
       "evidence": {
         "identity": [
           {
@@ -3674,9 +3674,9 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/stella-regex-set@1.1.4",
+      "purl": "pkg:cargo/stella-regex-set@1.1.5",
       "type": "library",
-      "version": "1.1.4"
+      "version": "1.1.5"
     },
     {
       "bom-ref": "pkg:cargo/strsim@0.11.1",
@@ -4530,7 +4530,7 @@
   "compositions": [
     {
       "aggregate": "incomplete",
-      "bom-ref": "pkg:npm/@stll/regex-set@1.1.4"
+      "bom-ref": "pkg:npm/@stll/regex-set@1.1.5"
     }
   ],
   "dependencies": [
@@ -5025,9 +5025,9 @@
         "pkg:cargo/napi-build@2.7.0",
         "pkg:cargo/napi-derive@3.8.0",
         "pkg:cargo/napi@3.17.0",
-        "pkg:cargo/stella-regex-set-core@1.1.4"
+        "pkg:cargo/stella-regex-set-core@1.1.5"
       ],
-      "ref": "pkg:cargo/stella-regex-set@1.1.4"
+      "ref": "pkg:cargo/stella-regex-set@1.1.5"
     },
     {
       "dependsOn": [
@@ -5039,15 +5039,15 @@
         "pkg:cargo/regex@1.13.2",
         "pkg:cargo/unicode-segmentation@1.14.0"
       ],
-      "ref": "pkg:cargo/stella-regex-set-core@1.1.4"
+      "ref": "pkg:cargo/stella-regex-set-core@1.1.5"
     },
     {
       "dependsOn": [
         "pkg:cargo/serde@1.0.230",
         "pkg:cargo/serde_json@1.0.157",
-        "pkg:cargo/stella-regex-set-core@1.1.4"
+        "pkg:cargo/stella-regex-set-core@1.1.5"
       ],
-      "ref": "pkg:cargo/stella-regex-set-wasm-single-thread@1.1.4"
+      "ref": "pkg:cargo/stella-regex-set-wasm-single-thread@1.1.5"
     },
     {
       "dependsOn": [],
@@ -5132,7 +5132,7 @@
     },
     {
       "dependsOn": [],
-      "ref": "pkg:npm/@stll/regex-set@1.1.4"
+      "ref": "pkg:npm/@stll/regex-set@1.1.5"
     }
   ],
   "metadata": {
@@ -5142,10 +5142,10 @@
       }
     ],
     "component": {
-      "bom-ref": "pkg:npm/@stll/regex-set@1.1.4",
+      "bom-ref": "pkg:npm/@stll/regex-set@1.1.5",
       "components": [
         {
-          "bom-ref": "pkg:cargo/stella-regex-set@1.1.4",
+          "bom-ref": "pkg:cargo/stella-regex-set@1.1.5",
           "externalReferences": [
             {
               "type": "vcs",
@@ -5162,12 +5162,12 @@
             }
           ],
           "name": "stella-regex-set",
-          "purl": "pkg:cargo/stella-regex-set@1.1.4",
+          "purl": "pkg:cargo/stella-regex-set@1.1.5",
           "type": "application",
-          "version": "1.1.4"
+          "version": "1.1.5"
         },
         {
-          "bom-ref": "pkg:cargo/stella-regex-set-wasm-single-thread@1.1.4",
+          "bom-ref": "pkg:cargo/stella-regex-set-wasm-single-thread@1.1.5",
           "group": "",
           "licenses": [
             {
@@ -5178,12 +5178,12 @@
             }
           ],
           "name": "stella-regex-set-wasm-single-thread",
-          "purl": "pkg:cargo/stella-regex-set-wasm-single-thread@1.1.4",
+          "purl": "pkg:cargo/stella-regex-set-wasm-single-thread@1.1.5",
           "type": "library",
-          "version": "1.1.4"
+          "version": "1.1.5"
         },
         {
-          "bom-ref": "pkg:cargo/stella-regex-set-core@1.1.4",
+          "bom-ref": "pkg:cargo/stella-regex-set-core@1.1.5",
           "externalReferences": [
             {
               "type": "vcs",
@@ -5204,9 +5204,9 @@
             }
           ],
           "name": "stella-regex-set-core",
-          "purl": "pkg:cargo/stella-regex-set-core@1.1.4",
+          "purl": "pkg:cargo/stella-regex-set-core@1.1.5",
           "type": "library",
-          "version": "1.1.4"
+          "version": "1.1.5"
         }
       ],
       "description": "Single-pass multi-pattern regex for Node.js/Bun. Backtracking-immune, Unicode-aware Rust engine via NAPI-RS.",
@@ -5230,9 +5230,9 @@
         }
       ],
       "name": "regex-set",
-      "purl": "pkg:npm/%40stll/regex-set@1.1.4",
+      "purl": "pkg:npm/%40stll/regex-set@1.1.5",
       "type": "application",
-      "version": "1.1.4"
+      "version": "1.1.5"
     },
     "lifecycles": [
       {
