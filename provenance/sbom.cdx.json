@@ -338,7 +338,7 @@
       "version": "2.13.2"
     },
     {
-      "bom-ref": "pkg:cargo/bon-macros@3.10.3",
+      "bom-ref": "pkg:cargo/bon-macros@3.11.0",
       "evidence": {
         "identity": [
           {
@@ -359,7 +359,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "93833e97ac7c46ba97045afcf247238c27057538fcf2f06344662ddd5f567be6"
+          "content": "7b8a07831e6b0d9038b116b052b6534bfb96d7a2363c77dcb3a141368bec7b42"
         }
       ],
       "licenses": [
@@ -381,12 +381,12 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/bon-macros@3.10.3",
+      "purl": "pkg:cargo/bon-macros@3.11.0",
       "type": "library",
-      "version": "3.10.3"
+      "version": "3.11.0"
     },
     {
-      "bom-ref": "pkg:cargo/bon@3.10.3",
+      "bom-ref": "pkg:cargo/bon@3.11.0",
       "evidence": {
         "identity": [
           {
@@ -407,7 +407,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "a05442cd7005532d0cfedec676b5b9333d2b4c7c3afabe2b1a9ce2742fbe2ee6"
+          "content": "7ed3b5bb051fa6dea4d3c76a53381fc77e0db320d30da832cdd1d5c1257b2206"
         }
       ],
       "licenses": [
@@ -429,9 +429,9 @@
           "value": "Cargo.lock"
         }
       ],
-      "purl": "pkg:cargo/bon@3.10.3",
+      "purl": "pkg:cargo/bon@3.11.0",
       "type": "library",
-      "version": "3.10.3"
+      "version": "3.11.0"
     },
     {
       "bom-ref": "pkg:cargo/borsh-derive@1.8.1",
@@ -4515,9 +4515,9 @@
     },
     {
       "dependsOn": [
-        "pkg:cargo/bon-macros@3.10.3"
+        "pkg:cargo/bon-macros@3.11.0"
       ],
-      "ref": "pkg:cargo/bon@3.10.3"
+      "ref": "pkg:cargo/bon@3.11.0"
     },
     {
       "dependsOn": [
@@ -4528,7 +4528,7 @@
         "pkg:cargo/quote@1.0.47",
         "pkg:cargo/syn@3.0.10"
       ],
-      "ref": "pkg:cargo/bon-macros@3.10.3"
+      "ref": "pkg:cargo/bon-macros@3.11.0"
     },
     {
       "dependsOn": [
@@ -4977,7 +4977,7 @@
     },
     {
       "dependsOn": [
-        "pkg:cargo/bon@3.10.3",
+        "pkg:cargo/bon@3.11.0",
         "pkg:cargo/fancy-regex@0.21.0",
         "pkg:cargo/proptest@1.12.0",
         "pkg:cargo/regex-automata@0.4.19",
