@@ -40,7 +40,7 @@ jobs:
       github.event_name != 'workflow_dispatch'
       || inputs.publish_to_npm != true
       || github.ref == 'refs/heads/main'
-    uses: stella/.github/.github/workflows/npm-version-preflight.yml@47e71d31b98ea7d10389970b77dabc7ed754ca0c
+    uses: stella/.github/.github/workflows/npm-version-preflight.yml@3696140ee165bd795c038c15e48d33806a8856ac
     with:
       package-files: |
         package.json
@@ -114,7 +114,7 @@ jobs:
     if: needs.preflight.outputs.already-released != 'true'
     permissions:
       contents: read
-    uses: stella/.github/.github/workflows/rust-napi-release.yml@47e71d31b98ea7d10389970b77dabc7ed754ca0c
+    uses: stella/.github/.github/workflows/rust-napi-release.yml@3696140ee165bd795c038c15e48d33806a8856ac
     with:
       wasm-artifact-paths: |
         *.wasm
@@ -295,7 +295,7 @@ jobs:
         && needs.core-verify.result == 'success'
         && (github.event_name == 'push'
             || inputs.publish_to_npm))
-    uses: stella/.github/.github/workflows/crates-io-publish.yml@47e71d31b98ea7d10389970b77dabc7ed754ca0c
+    uses: stella/.github/.github/workflows/crates-io-publish.yml@3696140ee165bd795c038c15e48d33806a8856ac
     with:
       crate-name: stella-regex-set-core
       manifest-path: crates/core/Cargo.toml
@@ -314,7 +314,7 @@ jobs:
         && needs.core-verify.result == 'success'
         && (github.event_name == 'push'
             || inputs.publish_to_npm))
-    uses: stella/.github/.github/workflows/crates-io-publish.yml@47e71d31b98ea7d10389970b77dabc7ed754ca0c
+    uses: stella/.github/.github/workflows/crates-io-publish.yml@3696140ee165bd795c038c15e48d33806a8856ac
     with:
       crate-name: stella-regex-set-core
       manifest-path: crates/core/Cargo.toml
@@ -332,7 +332,7 @@ jobs:
         && needs.core.result == 'success'
         && (github.event_name == 'push'
             || inputs.publish_to_npm))
-    uses: stella/.github/.github/workflows/npm-version-finalize.yml@47e71d31b98ea7d10389970b77dabc7ed754ca0c
+    uses: stella/.github/.github/workflows/npm-version-finalize.yml@3696140ee165bd795c038c15e48d33806a8856ac
     with:
       package-files: |
         package.json
