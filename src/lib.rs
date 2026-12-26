@@ -1,4 +1,4 @@
-use napi::bindgen_prelude::{Buffer, Error, Result, Uint8Array, Uint32Array};
+use napi::bindgen_prelude::{Error, Result, Uint8Array, Uint32Array};
 use napi_derive::napi;
 use stella_regex_set_core as core;
 
@@ -137,8 +137,8 @@ pub fn uax29_boundaries(haystack: Uint8Array) -> Result<Vec<u32>> {
 pub fn prepare_regex_set(
   patterns: Vec<String>,
   options: Option<Options>,
-) -> Result<Buffer> {
+) -> Result<Uint8Array> {
   core::RegexSet::prepare(patterns, resolve_options(options))
-    .map(Buffer::from)
+    .map(Uint8Array::new)
     .map_err(|error| core_to_napi_error(&error))
 }

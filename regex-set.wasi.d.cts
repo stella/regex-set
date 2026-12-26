@@ -21,7 +21,7 @@ export declare class RegexSet {
 export declare function _prepareRegexSet(
   patterns: Array<string>,
   options?: Options | undefined | null,
-): Buffer;
+): Uint8Array;
 
 export declare function _uax29Boundaries(haystack: Uint8Array): Array<number>;
 
