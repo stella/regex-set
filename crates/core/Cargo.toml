@@ -17,7 +17,7 @@ categories = ["text-processing"]
 
 [dependencies]
 bon = "3.9.3"
-fancy-regex = "0.21"
+fancy-regex = "0.22"
 regex = "1"
 regex-syntax = "0.8"
 unicode-segmentation = "1"
