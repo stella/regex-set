@@ -10,7 +10,7 @@
  * NOT run in CI.
  */
 import { describe, expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { RegexSet } from "../src/index";
 
@@ -122,8 +122,8 @@ const allHaystacks = fc.oneof(
 // ─── Property 1: text field correctness ───────
 
 describe("property: text field", () => {
-  test("slice(start, end) === text", () => {
-    fc.assert(
+  test("slice(start, end) === text", async () => {
+    await fc.assert(
       fc.property(safePatterns, hay, (pats, h) => {
         const rs = new RegexSet(pats);
         for (const m of rs.findIter(h)) {
@@ -134,8 +134,8 @@ describe("property: text field", () => {
     );
   });
 
-  test("text matches its JS RegExp", () => {
-    fc.assert(
+  test("text matches its JS RegExp", async () => {
+    await fc.assert(
       fc.property(safePatterns, hay, (pats, h) => {
         const rs = new RegexSet(pats);
         for (const m of rs.findIter(h)) {
@@ -151,8 +151,8 @@ describe("property: text field", () => {
 // ─── Property 2: non-overlapping ──────────────
 
 describe("property: non-overlapping", () => {
-  test("no two matches overlap", () => {
-    fc.assert(
+  test("no two matches overlap", async () => {
+    await fc.assert(
       fc.property(safePatterns, hay, (pats, h) => {
         const rs = new RegexSet(pats);
         const matches = rs.findIter(h);
@@ -168,8 +168,8 @@ describe("property: non-overlapping", () => {
 // ─── Property 3: monotonic offsets ────────────
 
 describe("property: monotonic offsets", () => {
-  test("ascending start order", () => {
-    fc.assert(
+  test("ascending start order", async () => {
+    await fc.assert(
       fc.property(safePatterns, hay, (pats, h) => {
         const rs = new RegexSet(pats);
         const matches = rs.findIter(h);
@@ -181,8 +181,8 @@ describe("property: monotonic offsets", () => {
     );
   });
 
-  test("start < end for every match", () => {
-    fc.assert(
+  test("start < end for every match", async () => {
+    await fc.assert(
       fc.property(safePatterns, hay, (pats, h) => {
         const rs = new RegexSet(pats);
         for (const m of rs.findIter(h)) {
@@ -197,8 +197,8 @@ describe("property: monotonic offsets", () => {
 // ─── Property 4: isMatch agrees with findIter ─
 
 describe("property: isMatch consistency", () => {
-  test("isMatch === findIter.length > 0", () => {
-    fc.assert(
+  test("isMatch === findIter.length > 0", async () => {
+    await fc.assert(
       fc.property(safePatterns, hay, (pats, h) => {
         const rs = new RegexSet(pats);
         expect(rs.isMatch(h)).toBe(rs.findIter(h).length > 0);
@@ -211,8 +211,8 @@ describe("property: isMatch consistency", () => {
 // ─── Property 5: replaceAll consistency ───────
 
 describe("property: replaceAll", () => {
-  test("replaceAll matches findIter reconstruction", () => {
-    fc.assert(
+  test("replaceAll matches findIter reconstruction", async () => {
+    await fc.assert(
       fc.property(safePatterns, hay, (pats, h) => {
         const rs = new RegexSet(pats);
         const matches = rs.findIter(h);
@@ -242,8 +242,8 @@ describe("property: replaceAll", () => {
 // Compare against RegexSet.findIter.
 
 describe("property: oracle vs JS RegExp", () => {
-  test("findIter matches JS RegExp oracle", () => {
-    fc.assert(
+  test("findIter matches JS RegExp oracle", async () => {
+    await fc.assert(
       fc.property(safePatterns, hay, (pats, h) => {
         const rs = new RegexSet(pats);
         const real = rs.findIter(h);
@@ -349,8 +349,8 @@ describe("property: JS oracle on feature patterns", () => {
     ]);
   });
 
-  test("findIter matches JS RegExp on ASCII text", () => {
-    fc.assert(
+  test("findIter matches JS RegExp on ASCII text", async () => {
+    await fc.assert(
       fc.property(
         fc.array(allPatterns, {
           minLength: 1,
@@ -486,8 +486,8 @@ describe("property: JS oracle on feature patterns", () => {
 // ── The test ─────────────────────────────────
 
 describe("exhaustive: options × patterns × haystacks", () => {
-  test("all combinations compile, run, and produce correct results", () => {
-    fc.assert(
+  test("all combinations compile, run, and produce correct results", async () => {
+    await fc.assert(
       fc.property(
         fc.array(allPatterns, {
           minLength: 1,
@@ -529,8 +529,8 @@ describe("exhaustive: options × patterns × haystacks", () => {
 // ── Semantic checks (kept separate) ──────────
 
 describe("property: wholeWords JS oracle", () => {
-  test("wholeWords matches verified by JS \\b", () => {
-    fc.assert(
+  test("wholeWords matches verified by JS \\b", async () => {
+    await fc.assert(
       fc.property(safePatterns, hay, (pats, h) => {
         const rs = new RegexSet(pats, {
           wholeWords: true,
@@ -546,8 +546,8 @@ describe("property: wholeWords JS oracle", () => {
 });
 
 describe("property: ASCII/Unicode agreement on ASCII text", () => {
-  test("both modes produce identical results on ASCII", () => {
-    fc.assert(
+  test("both modes produce identical results on ASCII", async () => {
+    await fc.assert(
       fc.property(safePatterns, hay, (pats, h) => {
         if (!isAscii(h)) return;
 
@@ -596,8 +596,8 @@ describe("property: ASCII/Unicode agreement on ASCII text", () => {
 // semantics (which validly differ from merged singles).
 
 describe("oracle: every match individually verified", () => {
-  test("isMatch agrees across multi and singles", () => {
-    fc.assert(
+  test("isMatch agrees across multi and singles", async () => {
+    await fc.assert(
       fc.property(
         fc.array(allPatterns, {
           minLength: 1,
@@ -639,8 +639,8 @@ describe("oracle: every match individually verified", () => {
 // ─── Oracle: reverse isMatch (false negatives) ─
 
 describe("oracle: reverse isMatch", () => {
-  test("if any single matches, multi must match", () => {
-    fc.assert(
+  test("if any single matches, multi must match", async () => {
+    await fc.assert(
       fc.property(
         fc.array(allPatterns, {
           minLength: 1,
@@ -681,8 +681,8 @@ describe("oracle: reverse isMatch", () => {
 // ─── Oracle: replaceAll ↔ findIter ──────────
 
 describe("oracle: replaceAll ↔ findIter", () => {
-  test("replaceAll equals manual reconstruction from findIter", () => {
-    fc.assert(
+  test("replaceAll equals manual reconstruction from findIter", async () => {
+    await fc.assert(
       fc.property(
         fc.array(allPatterns, {
           minLength: 1,
@@ -729,8 +729,8 @@ describe("oracle: replaceAll ↔ findIter", () => {
 // ─── Oracle: whichMatch ↔ findIter ──────────
 
 describe("oracle: whichMatch ↔ findIter", () => {
-  test("overlapping prefixes, suffixes and duplicates match independently", () => {
-    fc.assert(
+  test("overlapping prefixes, suffixes and duplicates match independently", async () => {
+    await fc.assert(
       fc.property(safePattern, safePattern, safePattern, (a, b, c) => {
         const text = a + b + c;
         const patterns = [a + b, b, b + c, text, c, a + b, text + text];
@@ -743,8 +743,8 @@ describe("oracle: whichMatch ↔ findIter", () => {
     );
   });
 
-  test("findIter patterns ⊆ whichMatch", () => {
-    fc.assert(
+  test("findIter patterns ⊆ whichMatch", async () => {
+    await fc.assert(
       fc.property(
         fc.array(allPatterns, {
           minLength: 1,
@@ -783,8 +783,8 @@ describe("oracle: whichMatch ↔ findIter", () => {
 // ─── Property 10: named patterns ────────────
 
 describe("property: named patterns", () => {
-  test("named patterns: name field present iff provided", () => {
-    fc.assert(
+  test("named patterns: name field present iff provided", async () => {
+    await fc.assert(
       fc.property(
         fc.array(
           fc.tuple(
@@ -826,8 +826,8 @@ describe("property: named patterns", () => {
 // to be meaningful on fast runners.
 
 describe("property: no catastrophic slowdown", () => {
-  perfPropertyTest("RegexSet within 20x of JS RegExp", () => {
-    fc.assert(
+  perfPropertyTest("RegexSet within 20x of JS RegExp", async () => {
+    await fc.assert(
       fc.property(
         fc.array(allPatterns, {
           minLength: 1,
