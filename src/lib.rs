@@ -93,7 +93,10 @@ impl RegexSet {
   }
 
   #[napi(js_name = "_findIterPackedBuf")]
-  pub fn find_iter_packed_buf(&self, haystack: Uint8Array) -> Result<Uint32Array> {
+  pub fn find_iter_packed_buf(
+    &self,
+    haystack: Uint8Array,
+  ) -> Result<Uint32Array> {
     self
       .inner
       .find_iter_packed_buf(haystack.as_ref())
