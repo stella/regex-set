@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { RegexSet } from "../src/index";
 
@@ -325,8 +325,8 @@ describe("JavaScript RegExp character classes", () => {
     }
   });
 
-  test("generated non-Unicode whitespace patterns match their JavaScript witnesses", () => {
-    fc.assert(
+  test("generated non-Unicode whitespace patterns match their JavaScript witnesses", async () => {
+    await fc.assert(
       fc.property(
         fc.array(
           fc.constantFrom(
@@ -364,8 +364,8 @@ describe("JavaScript RegExp character classes", () => {
     );
   });
 
-  test("generated escaped shortcuts agree with JavaScript", () => {
-    fc.assert(
+  test("generated escaped shortcuts agree with JavaScript", async () => {
+    await fc.assert(
       fc.property(
         fc.array(
           fc.constantFrom(

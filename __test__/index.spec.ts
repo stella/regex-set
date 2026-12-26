@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import native from "../index.cjs";
 import { RegexSet } from "../src/index";
 
 describe("RegexSet", () => {
@@ -57,6 +58,21 @@ describe("RegexSet", () => {
     ).toBe(
       normal.replaceAll(haystack, ["[WORD]", "[DATE]", "[BAR]", "[CODE]"]),
     );
+  });
+
+  test("native byte methods respect the offset and length of a view", () => {
+    const patterns = ["café"];
+    const bytes = native._prepareRegexSet(patterns);
+    const padded = Buffer.alloc(bytes.length + 2, 255);
+    padded.set(bytes, 1);
+    const set = new native.RegexSet(patterns, null, padded.subarray(1, -1));
+    const input = Buffer.from("!café!").subarray(1, -1);
+    expect(set._isMatchBuf(input)).toBe(true);
+    expect(set._findIterPackedBuf(input)).toEqual(set._findIterPacked("café"));
+    expect(native._uax29Boundaries(input)).toEqual(
+      native._uax29Boundaries(new TextEncoder().encode("café")),
+    );
+    expect(set._isMatchBuf(input.subarray(0, 0))).toBe(false);
   });
 
   test("prepared artifact rejects malformed bytes", () => {

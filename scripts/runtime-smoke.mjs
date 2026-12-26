@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { checkEngine } from "../__test__/browser/engine-contract.mjs";
 import { RegexSet } from "../dist/index.mjs";
+
+checkEngine(RegexSet);
 
 const rs = new RegexSet([
   "\\d{2}\\.\\d{2}\\.\\d{4}",

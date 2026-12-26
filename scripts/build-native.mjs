@@ -50,10 +50,12 @@ await normalizeGeneratedFile("wasi-worker.mjs");
 const declarationPath = new URL("../index.d.cts", import.meta.url);
 const declarationSource = await readFile(declarationPath, "utf8");
 const defaultExportDeclaration = `
-import type { NativeBinding } from "./src/core";
-
-declare const binding: NativeBinding
-export default binding
+declare const binding: {
+  RegexSet: typeof RegexSet;
+  _prepareRegexSet: typeof _prepareRegexSet;
+  _uax29Boundaries: typeof _uax29Boundaries;
+};
+export default binding;
 `;
 if (!declarationSource.includes("export default binding")) {
   await writeFile(

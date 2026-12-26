@@ -1,4 +1,4 @@
-import type { NativeBinding } from "./core";
+import type { NativeBinding, NativeOptions } from "./core";
 import type { WasmExports } from "./single-thread-runtime";
 
 const encoder = new TextEncoder();
@@ -8,31 +8,31 @@ const LONE_SURROGATE =
 const REINITIALIZE =
   "The single-thread WebAssembly instance trapped; call init() or initSync() again";
 
-type Reply = {
-  ok: boolean;
-  value?: unknown;
-  error?: string;
-};
-
 const INVALID_REPLY = "Invalid response from single-thread WebAssembly";
 
-const parseReply = (text: string): Reply => {
+const parseReply = (text: string): unknown => {
   const reply: unknown = JSON.parse(text);
-  if (
-    typeof reply !== "object" ||
-    reply === null ||
-    !("ok" in reply) ||
-    typeof reply.ok !== "boolean"
-  )
+  if (typeof reply === "object" && reply !== null && "ok" in reply) {
+    const error = "error" in reply ? reply.error : undefined;
+    if (reply.ok === false && typeof error === "string") {
+      throw new Error(error);
+    }
+    if (
+      reply.ok === true &&
+      "value" in reply &&
+      (error === null || error === undefined)
+    ) {
+      return reply.value;
+    }
+  }
+  throw new TypeError(INVALID_REPLY);
+};
+
+const matchResult = (value: unknown) => {
+  if (typeof value !== "boolean") {
     throw new TypeError(INVALID_REPLY);
-  const error = "error" in reply ? reply.error : undefined;
-  if (error !== undefined && error !== null && typeof error !== "string")
-    throw new TypeError(INVALID_REPLY);
-  return {
-    ok: reply.ok,
-    value: "value" in reply ? reply.value : undefined,
-    ...(typeof error === "string" ? { error } : {}),
-  };
+  }
+  return value;
 };
 
 const isIntegerList = (value: unknown): value is number[] =>
@@ -63,9 +63,7 @@ export const createSingleThreadBinding = (
         wasm.output_pointer(),
         wasm.output_length(),
       );
-      const reply = parseReply(decoder.decode(output));
-      if (!reply.ok) throw new Error(reply.error ?? "WASM operation failed");
-      return reply.value;
+      return parseReply(decoder.decode(output));
     } catch (error) {
       if (error instanceof WebAssembly.RuntimeError) {
         trapped = true;
@@ -84,12 +82,7 @@ export const createSingleThreadBinding = (
     return value;
   };
   const bytes = (value: Uint8Array) => [...value];
-  const options = (
-    opts?: {
-      wholeWords?: boolean;
-      unicodeBoundaries?: boolean;
-    } | null,
-  ) => ({
+  const options = (opts?: NativeOptions | null) => ({
     whole_words: opts?.wholeWords ?? false,
     unicode_boundaries: opts?.unicodeBoundaries ?? true,
   });
@@ -99,10 +92,7 @@ export const createSingleThreadBinding = (
     readonly patternCount: number;
     constructor(
       patterns: string[],
-      opts?: {
-        wholeWords?: boolean;
-        unicodeBoundaries?: boolean;
-      } | null,
+      opts?: NativeOptions | null,
       prepared?: Uint8Array | null,
     ) {
       this.patternCount = patterns.length;
@@ -112,20 +102,18 @@ export const createSingleThreadBinding = (
         ...options(opts),
         prepared: prepared ? bytes(prepared) : null,
       });
-      if (!Number.isInteger(value))
+      if (typeof value !== "number" || !Number.isInteger(value))
         throw new TypeError(
           "Invalid matcher handle from single-thread WebAssembly",
         );
-      this.handle = Number(value);
+      this.handle = value;
       finalizers.register(this, this.handle);
     }
     _enginePathCounts() {
-      return Uint32Array.from(
-        numbers(request({ op: "counts", handle: this.handle })),
-      );
+      return numbers(request({ op: "counts", handle: this.handle }));
     }
     isMatch(haystack: string) {
-      return Boolean(
+      return matchResult(
         request({
           op: "is_match",
           handle: this.handle,
@@ -134,7 +122,7 @@ export const createSingleThreadBinding = (
       );
     }
     _isMatchBuf(haystack: Uint8Array) {
-      return Boolean(
+      return matchResult(
         request({
           op: "is_match_buf",
           handle: this.handle,
